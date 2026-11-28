@@ -23,7 +23,7 @@ namespace Morgott.UI
     [BepInProcess("valheim.exe")]
     public sealed class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.53.0";
+        public const string Version = "0.53.1";
 
         public static ManualLogSource Log { get; private set; }
         // Our Jotunn localization (Translations\*.json): Compat\ModText re-adds words a mod overwrites in English.
@@ -138,6 +138,7 @@ namespace Morgott.UI
             // Shared VFX (Core IVfx) do not depend on the theme: registered even when the skin stays inactive.
             if (!CoreApi.Headless)
             {
+                WebPointLights.Attach(gameObject);
                 Services.Register<IVfx>(VfxProvider.Instance = new VfxProvider(System.IO.Path.GetDirectoryName(Info.Location)));
                 Services.Register<IWebVfx>(VfxProvider.Instance);
                 Services.Register<IOverlayVfx>(VfxProvider.Instance);
@@ -294,6 +295,7 @@ namespace Morgott.UI
 
         private void OnDestroy()
         {
+            WebPointLights.ResetGlobals();
             if (_theme != null) Services.Unregister<ITheme>(_theme);
             if (VfxProvider.Instance != null)
             {

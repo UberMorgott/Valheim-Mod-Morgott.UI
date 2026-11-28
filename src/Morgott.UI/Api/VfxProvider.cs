@@ -27,7 +27,12 @@ namespace Morgott.UI.Api
         // Morgott.UI-internal (not an IVfx member): desaturating UI/Default for greyed icons.
         public Shader UiGrey() => Load()._grey;
         public Material AdditiveParticle() => Load()._particle;
-        public Material Web() => BindVanillaWeb(Load()._web);
+        public Material Web()
+        {
+            var web = BindVanillaWeb(Load()._web);
+            if (web) WebPointLights.SetShader(web.shader);
+            return web;
+        }
         public Material Overlay() => Load()._overlay;
         public Shader Snow() => Load()._snow;
         public Shader SnowMask() => Load()._snowMask;

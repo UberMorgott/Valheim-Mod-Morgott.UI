@@ -105,6 +105,7 @@
     <Compile Include="..\..\src\Morgott.UI\Hud\KeyLabels.cs" Link="Linked\KeyLabels.cs" />
     <Compile Include="..\..\src\Morgott.UI\Hud\StolenInfusionStatus.cs" Link="Linked\StolenInfusionStatus.cs" />
     <Compile Include="..\..\src\Morgott.UI\StationQueue\StationQueueMath.cs" Link="Linked\StationQueueMath.cs" />
+    <Compile Include="..\..\src\Morgott.UI\Api\WebLightMath.cs" Link="Linked\WebLightMath.cs" />
     <EmbeddedResource Include="..\..\src\Morgott.UI\Theme\default-theme.json" LogicalName="Morgott.UI.default-theme.json" />
     <EmbeddedResource Include="..\..\src\Morgott.UI\Translations\English.json" LogicalName="Morgott.UI.Translations.English.json" />
     <EmbeddedResource Include="..\..\src\Morgott.UI\Translations\Russian.json" LogicalName="Morgott.UI.Translations.Russian.json" />
