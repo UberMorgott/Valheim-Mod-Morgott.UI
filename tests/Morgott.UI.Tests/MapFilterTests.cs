@@ -28,7 +28,9 @@ namespace Morgott.UI.Tests
                 Assert.Equal(t != Minimap.PinType.None && t != Minimap.PinType.Player, types.Contains(t));
             Assert.Contains(MapFilterMath.Portal, types);
             Assert.Contains(MapFilterMath.Pet, types);
+            Assert.Contains(MapFilterMath.Ship, types);
             Assert.Equal(Morgott.Core.Contracts.PortalPinType, (int)MapFilterMath.Portal);
+            Assert.Equal(Morgott.Core.Contracts.ShipPinType, (int)MapFilterMath.Ship);
         }
 
         [Fact]
@@ -52,6 +54,35 @@ namespace Morgott.UI.Tests
             Assert.True(MapFilterMath.Present(grown, pet) && MapFilterMath.Shown(grown, pet));
             Assert.True(MapFilterMath.Apply(grown, pet, false));
             Assert.False(grown[Morgott.Core.Contracts.PetPinType]);
+        }
+
+        [Fact]
+        public void ShipRowOnlyWithPatcherAndOnByDefault()
+        {
+            // Morgott.Patcher grows the array to the ship pin type; without it the row is absent
+            var ship = MapFilterMath.Rows.Single(r => r.Key == "Ship");
+            Assert.Equal("$ui_pin_ship", ship.NameToken);
+            Assert.Equal(Morgott.Core.Contracts.ShipPinType, (int)MapFilterMath.Ship);
+            Assert.False(MapFilterMath.Present(new bool[Morgott.Core.Contracts.PetPinType + 1], ship));
+            var grown = Enumerable.Repeat(true, Morgott.Core.Contracts.ShipPinType + 1).ToArray();
+            Assert.True(MapFilterMath.Present(grown, ship) && MapFilterMath.Shown(grown, ship));
+            Assert.True(MapFilterMath.Apply(grown, ship, false));
+            Assert.False(grown[Morgott.Core.Contracts.ShipPinType]);
+        }
+
+        [Fact]
+        public void PatcherRowsStayAbsentWithoutPatcherEvenWhenArrayGrowsPast102()
+        {
+            // Summons (Pet = 101) + EpicLoot (Bounties = 102, TreasureMaps = 103) without Patcher grows m_visibleIconTypes to 104.
+            var visible = Enumerable.Repeat(true, 104).ToArray();
+            var portal = MapFilterMath.Rows.Single(r => r.Key == "Portal");
+            var pet = MapFilterMath.Rows.Single(r => r.Key == "Pet");
+            var ship = MapFilterMath.Rows.Single(r => r.Key == "Ship");
+            Assert.False(MapFilterMath.Present(visible, portal, hasPatcher: false));
+            Assert.False(MapFilterMath.Present(visible, ship, hasPatcher: false));
+            Assert.True(MapFilterMath.Present(visible, pet, hasPatcher: false));
+            Assert.True(MapFilterMath.Present(visible, portal, hasPatcher: true));
+            Assert.True(MapFilterMath.Present(visible, ship, hasPatcher: true));
         }
 
         [Fact]

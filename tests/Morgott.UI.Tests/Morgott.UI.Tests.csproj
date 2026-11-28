@@ -54,6 +54,7 @@
     <Compile Include="..\..\src\Morgott.UI\MapScreen\MinimapSeasonRules.cs" Link="Linked\MinimapSeasonRules.cs" />
     <Compile Include="..\..\src\Morgott.UI\MapScreen\PinLabelMath.cs" Link="Linked\PinLabelMath.cs" />
     <Compile Include="..\..\src\Morgott.UI\MapScreen\MapFilterMath.cs" Link="Linked\MapFilterMath.cs" />
+    <Compile Include="..\..\src\Morgott.UI\MapScreen\ShipIconMath.cs" Link="Linked\ShipIconMath.cs" />
     <Compile Include="..\..\src\Morgott.UI\MapScreen\MapConfig.cs" Link="Linked\MapConfig.cs" />
     <Compile Include="..\..\src\Morgott.UI\MapScreen\PortalPickerMath.cs" Link="Linked\PortalPickerMath.cs" />
     <Compile Include="..\..\src\Morgott.UI\MapScreen\CustomPinMath.cs" Link="Linked\CustomPinMath.cs" />

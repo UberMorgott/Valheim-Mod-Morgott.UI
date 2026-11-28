@@ -11,7 +11,7 @@
     <AssemblyName>Morgott.UI</AssemblyName>
     <RootNamespace>Morgott.UI</RootNamespace>
     <!-- Keep in sync with Plugin.Version. -->
-    <Version>0.52.6</Version>
+    <Version>0.53.0</Version>
     <!-- Plugin internals are not public API (the public contract is Morgott.Core). -->
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
@@ -49,6 +49,11 @@
     <EmbeddedResource Include="Assets\Seasons\minimap_winter.png" LogicalName="Morgott.UI.Seasons.minimap_winter.png" />
     <EmbeddedResource Include="Assets\Seasons\minimap_blizzard_rim.png" LogicalName="Morgott.UI.Seasons.minimap_blizzard_rim.png" />
     <EmbeddedResource Include="Assets\Seasons\minimap_thaw_rim.png" LogicalName="Morgott.UI.Seasons.minimap_thaw_rim.png" />
+    <!-- Per-ship map pin icons (Raft, Karve, Longship, Drakkar), loaded by MapScreen\ShipIcons. -->
+    <EmbeddedResource Include="Assets\Ships\ship_raft.png" LogicalName="Morgott.UI.Ships.ship_raft.png" />
+    <EmbeddedResource Include="Assets\Ships\ship_karve.png" LogicalName="Morgott.UI.Ships.ship_karve.png" />
+    <EmbeddedResource Include="Assets\Ships\ship_longship.png" LogicalName="Morgott.UI.Ships.ship_longship.png" />
+    <EmbeddedResource Include="Assets\Ships\ship_drakkar.png" LogicalName="Morgott.UI.Ships.ship_drakkar.png" />
   </ItemGroup>
 
   <ItemGroup>

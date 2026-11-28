@@ -343,10 +343,12 @@ namespace Morgott.UI.MapScreen
             {
                 foreach (var e in MapConfig.Filters.Values) HookFilter(e);
                 var visible = _map.m_visibleIconTypes;
+                var hasPatcher = HasPatcher;
                 var changed = false;
                 foreach (var row in MapFilterMath.Rows)
-                    changed |= MapFilterMath.Apply(visible, row, MapConfig.Shown(row));
-                changed |= ApplyModFilters(visible);
+                    if (MapFilterMath.Present(visible, row, hasPatcher))
+                        changed |= MapFilterMath.Apply(visible, row, MapConfig.Shown(row));
+                changed |= ApplyModFilters(visible, hasPatcher);
                 _appliedTypesLen = visible.Length;
                 _appliedIconsCount = _map.m_selectedIcons.Count;
                 if (changed) _map.m_pinUpdateRequired = true;
@@ -360,7 +362,9 @@ namespace Morgott.UI.MapScreen
             finally { _applyingFilters = false; }
         }
 
-        private bool ApplyModFilters(bool[] visible)
+        private static bool HasPatcher => BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey(Morgott.Core.Contracts.PatcherGuid);
+
+        private bool ApplyModFilters(bool[] visible, bool hasPatcher)
         {
             if (!_legend || _legendPanelTrs == null) return false;
             var types = Types();
@@ -372,7 +376,7 @@ namespace Morgott.UI.MapScreen
                 t.GetComponentsInChildren(false, ModButtonScratch);
                 foreach (var b in ModButtonScratch)
                 {
-                    if (!types.TryGetValue(b.gameObject, out var ty) || Covered(ty) || (int)ty < 0 || (int)ty >= visible.Length) continue;
+                    if (!types.TryGetValue(b.gameObject, out var ty) || Covered(ty, hasPatcher) || (int)ty < 0 || (int)ty >= visible.Length) continue;
                     var entry = ModFilterEntry(b);
                     if (entry == null || visible[(int)ty] == entry.Value) continue;
                     _map.ToggleIconFilter(ty);
@@ -397,8 +401,10 @@ namespace Morgott.UI.MapScreen
         {
             if (!_map || _applyingFilters) return;
             var visible = _map.m_visibleIconTypes;
+            var hasPatcher = HasPatcher;
             foreach (var row in MapFilterMath.Rows)
             {
+                if (!MapFilterMath.Present(visible, row, hasPatcher)) continue;
                 if (System.Array.IndexOf(row.Types, type) < 0 || !MapConfig.Filters.TryGetValue(row.Key, out var entry)) continue;
                 var shown = MapFilterMath.Shown(visible, row);
                 if (entry.Value != shown) entry.Value = shown; // SettingChanged -> ApplyFilters: the whole group follows
@@ -591,10 +597,13 @@ namespace Morgott.UI.MapScreen
             return c.grayscale > 0.75f;
         }
 
-        private static bool Covered(Minimap.PinType type)
+        private static bool Covered(Minimap.PinType type, bool hasPatcher)
         {
             foreach (var row in MapFilterMath.Rows)
+            {
+                if (!hasPatcher && MapFilterMath.IsPatcherRow(row)) continue;
                 if (System.Array.IndexOf(row.Types, type) >= 0) return true;
+            }
             return false;
         }
 
@@ -615,10 +624,11 @@ namespace Morgott.UI.MapScreen
             }
             var types = Types();
             var visible = _map.m_visibleIconTypes;
+            var hasPatcher = HasPatcher;
             var n = 0;
             foreach (var row in MapFilterMath.Rows)
             {
-                if (!MapFilterMath.Present(visible, row)) continue;
+                if (!MapFilterMath.Present(visible, row, hasPatcher)) continue;
                 Button icon = null;
                 foreach (var b in _iconButtons)
                     if (types.TryGetValue(b.gameObject, out var ty) && System.Array.IndexOf(row.Types, ty) >= 0) { icon = b; break; }
@@ -632,7 +642,7 @@ namespace Morgott.UI.MapScreen
             // to m_selectedIcons, run 20261110-155326: AdventurePinFilter101 / 102).
             foreach (var b in _iconButtons)
             {
-                if (types.TryGetValue(b.gameObject, out var ty) && Covered(ty)) continue;
+                if (types.TryGetValue(b.gameObject, out var ty) && Covered(ty, hasPatcher)) continue;
                 if (n == _entries.Count) _entries.Add(new Entry());
                 var e = _entries[n++];
                 e.Row = null;

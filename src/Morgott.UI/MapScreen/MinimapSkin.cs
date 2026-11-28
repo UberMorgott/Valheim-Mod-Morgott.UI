@@ -420,17 +420,32 @@ namespace Morgott.UI.MapScreen
             try { MinimapSkin.Attach(__instance); }
             catch (Exception e) { Plugin.Log.LogError($"[Morgott.UI] minimap restyle failed (vanilla map stays): {e}"); }
             PetPaw(__instance);
+            ShipLegend(__instance);
         }
 
         // Morgott.Summons' companion pin type (registered by its own Start postfix, Priority.Last runs after it): the item
         // browser's gold paw instead of its collar fallback icon (user 2026-11-11: reuse the approved paw, no new art).
         private static void PetPaw(Minimap map)
         {
+            if (Morgott.Core.CoreApi.Headless || !map) return;
             var i = map.m_icons.FindIndex(s => s.m_name == MapFilterMath.Pet);
             var paw = i >= 0 ? ItemBrowser.Browser.TameBadge(ItemBrowser.TameKind.Tame) : null;
             if (!paw) return;
             var entry = map.m_icons[i]; // SpriteData is a struct: written back
             entry.m_icon = paw;
+            map.m_icons[i] = entry;
+        }
+
+        // Morgott.Patcher's ship pin type (registered by its own Start postfix, Priority.Last runs after it): longship icon for the legend row.
+        private static void ShipLegend(Minimap map)
+        {
+            if (Morgott.Core.CoreApi.Headless || !map) return;
+            if (!BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey(Morgott.Core.Contracts.PatcherGuid)) return;
+            var i = map.m_icons.FindIndex(s => s.m_name == MapFilterMath.Ship);
+            var icon = i >= 0 ? ShipIcons.Instance.Legend : null;
+            if (!icon) return;
+            var entry = map.m_icons[i]; // SpriteData is a struct: written back
+            entry.m_icon = icon;
             map.m_icons[i] = entry;
         }
 

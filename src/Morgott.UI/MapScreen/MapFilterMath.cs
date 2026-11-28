@@ -28,6 +28,9 @@ namespace Morgott.UI.MapScreen
         // The companion pin of Morgott.Summons (Core contract, Core 0.12.0): its own row, gold paw (MinimapAdapter.PetPaw).
         public const Minimap.PinType Pet = (Minimap.PinType)Morgott.Core.Contracts.PetPinType;
 
+        // Ship pins of Morgott.Patcher (Core contract, Core 0.40.1): their own row, longship icon (MinimapAdapter.ShipLegend).
+        public const Minimap.PinType Ship = (Minimap.PinType)Morgott.Core.Contracts.ShipPinType;
+
         // Not rows: None (never drawn), Player (ИГРОКИ section). Mod types (Epic Loot) come from their own buttons.
         public static readonly FilterRow[] Rows =
         {
@@ -38,6 +41,7 @@ namespace Morgott.UI.MapScreen
             new FilterRow("Cave", "$ui_pin_icon4", Minimap.PinType.Icon4),
             new FilterRow("Portal", "$ui_pin_portal", Portal),
             new FilterRow("Pet", "$ui_pin_pet", Pet),
+            new FilterRow("Ship", "$ui_pin_ship", Ship),
             new FilterRow("Death", "$ui_pin_death", Minimap.PinType.Death),
             new FilterRow("Boss", "$ui_pin_boss", Minimap.PinType.Boss),
             new FilterRow("Bed", "$ui_pin_bed", Minimap.PinType.Bed),
@@ -48,11 +52,22 @@ namespace Morgott.UI.MapScreen
             new FilterRow("Ping", "$ui_pin_ping", Minimap.PinType.Ping),
         };
 
-        // The row exists on this map: one of its types is inside m_visibleIconTypes (portal type only with Morgott.Patcher).
-        public static bool Present(bool[] visible, FilterRow row)
+        // The row exists on this map: one of its types is inside m_visibleIconTypes, and Patcher-owned rows (Portal, Ship)
+        // require Morgott.Patcher so Summons + EpicLoot growing m_visibleIconTypes past 101/102 cannot collide with them.
+        public static bool Present(bool[] visible, FilterRow row) => Present(visible, row, hasPatcher: true);
+
+        public static bool Present(bool[] visible, FilterRow row, bool hasPatcher)
         {
+            if (!hasPatcher && IsPatcherRow(row)) return false;
             foreach (var t in row.Types)
                 if ((int)t >= 0 && (int)t < visible.Length) return true;
+            return false;
+        }
+
+        public static bool IsPatcherRow(FilterRow row)
+        {
+            foreach (var t in row.Types)
+                if (t == Portal || t == Ship) return true;
             return false;
         }
 
