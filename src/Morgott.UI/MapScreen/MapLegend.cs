@@ -86,15 +86,16 @@ namespace Morgott.UI.MapScreen
         private RectTransform _rows, _footer, _zoomMinus, _zoomPlus;
         private Transform[] _legendPanelTrs;
         private RectTransform[] _togglePanelTrs;
-        private string _customHeaderBase, _customHeaderTitle;
-        private bool _customHeaderExpanded;
+        private string _customHeaderBase;
+        private float _customHeaderTextW, _customHeaderMeasuredSize;
+        private TMP_FontAsset _customHeaderMeasuredFont;
         private readonly List<PinRow> _pinRows = new List<PinRow>();
         private readonly List<Entry> _entries = new List<Entry>();
         private readonly List<PinRow> _playerRows = new List<PinRow>();
         private readonly List<Button> _iconButtons = new List<Button>();
         private readonly HashSet<string> _hiddenPlayers = new HashSet<string>();
         private TMP_Text _pinsHeader, _customHeader, _playersHeader, _layersHeader, _zoomLabel;
-        private Image _pinsDivider, _customDivider, _playersDivider, _layersDivider, _scrollTrack, _scrollThumb;
+        private Image _pinsDivider, _customDivider, _playersDivider, _layersDivider, _scrollTrack, _scrollThumb, _customChevron;
         private Button _customHeaderBtn;
         private readonly List<CustomPinCellUi> _customCells = new List<CustomPinCellUi>();
         private readonly List<CustomIconSummary> _customSummary = new List<CustomIconSummary>();
@@ -174,6 +175,9 @@ namespace Morgott.UI.MapScreen
             });
             _customHeader = _art.Text("CustomPinsHeader", customHeaderHit.transform, "font.display", "color.text.header", headerSize, TextAlignmentOptions.Center);
             Stretch(_customHeader.rectTransform);
+            // Vector chevron sprite instead of Unicode ▾/▸ (missing in Valheim-AveriaSerifLibre).
+            _customChevron = _art.Image("CustomPinsChevron", customHeaderHit.transform, "sprite.glyph.chevron.down", "color.text.header", Image.Type.Simple);
+            _customChevron.preserveAspect = true;
             _customDivider = _art.Image("CustomPinsDivider", _rows, "sprite.divider", "color.frame", Image.Type.Sliced);
             _playersHeader = _art.Text("PlayersHeader", _rows, "font.display", "color.text.header", headerSize, TextAlignmentOptions.Center);
             _playersDivider = _art.Image("PlayersDivider", _rows, "sprite.divider", "color.frame", Image.Type.Sliced);
@@ -920,13 +924,36 @@ namespace Morgott.UI.MapScreen
             Place((RectTransform)_customHeaderBtn.transform, pad, y, rowW, headerH);
             HeaderFace(_customHeader);
             var baseTitle = Words.Get("$ui_map_custom_pins");
-            if (_customHeaderTitle == null || _customHeaderExpanded != _customPinsExpanded || !string.Equals(_customHeaderBase, baseTitle, System.StringComparison.Ordinal))
+            if (!string.Equals(_customHeader.text, baseTitle, System.StringComparison.Ordinal))
+                _customHeader.text = baseTitle;
+            if (!string.Equals(_customHeaderBase, baseTitle, System.StringComparison.Ordinal)
+                || _customHeaderMeasuredFont != _customHeader.font
+                || Mathf.Abs(_customHeaderMeasuredSize - _customHeader.fontSize) > 0.05f)
             {
                 _customHeaderBase = baseTitle;
-                _customHeaderExpanded = _customPinsExpanded;
-                _customHeaderTitle = baseTitle + (_customPinsExpanded ? " ▾" : " ▸");
+                _customHeaderMeasuredFont = _customHeader.font;
+                _customHeaderMeasuredSize = _customHeader.fontSize;
+                _customHeaderTextW = _customHeader.GetPreferredValues(baseTitle.ToUpperInvariant()).x;
             }
-            if (_customHeader.text != _customHeaderTitle) _customHeader.text = _customHeaderTitle;
+            var chevronSize = Mathf.Max(10f, Mathf.Round(_customHeader.fontSize * 0.55f));
+            const float chevronGap = 6f;
+            var headerOffsetMax = new Vector2(-(chevronSize + chevronGap), 0f);
+            if ((_customHeader.rectTransform.offsetMax - headerOffsetMax).sqrMagnitude > 0.01f)
+                _customHeader.rectTransform.offsetMax = headerOffsetMax;
+            var crt = _customChevron.rectTransform;
+            var topLeft = new Vector2(0f, 1f);
+            var mid = new Vector2(0.5f, 0.5f);
+            if (crt.anchorMin != topLeft) crt.anchorMin = topLeft;
+            if (crt.anchorMax != topLeft) crt.anchorMax = topLeft;
+            if (crt.pivot != mid) crt.pivot = mid;
+            var cx = Mathf.Min(rowW - chevronSize, (rowW - chevronSize - chevronGap + _customHeaderTextW) * 0.5f + chevronGap);
+            var cy = (headerH - chevronSize) * 0.5f;
+            var cp = new Vector2(cx + chevronSize * 0.5f, -(cy + chevronSize * 0.5f));
+            if ((crt.anchoredPosition - cp).sqrMagnitude > 0.01f) crt.anchoredPosition = cp;
+            var cs = new Vector2(chevronSize, chevronSize);
+            if ((crt.sizeDelta - cs).sqrMagnitude > 0.01f) crt.sizeDelta = cs;
+            var rot = _customPinsExpanded ? Quaternion.identity : Quaternion.Euler(0f, 0f, 90f);
+            if (crt.localRotation != rot) crt.localRotation = rot;
             Place(_customDivider.rectTransform, pad, y + headerH, rowW, divider);
             y += headerH + divider + 4f;
 

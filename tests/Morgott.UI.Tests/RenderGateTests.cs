@@ -18,6 +18,22 @@ namespace Morgott.UI.Tests
             Assert.DoesNotContain("Destroy", src.Split('\n').Where(l => !l.TrimStart().StartsWith("//")).Aggregate("", (a, l) => a + l));
         }
 
+        // Prewarmed inactive panels under m_inventoryRoot (e.g. AB_BackpackPanel) have not run UIGroupHandler.Awake()
+        // yet: attaching a CanvasGroup in FullWindow.Apply would bind m_canvasGroup and break them on later activation.
+        [Fact]
+        public void FullWindowSkipsInactiveRootChildrenBeforeAddingCanvasGroup()
+        {
+            var d = new System.IO.DirectoryInfo(System.AppContext.BaseDirectory);
+            while (d != null && !System.IO.File.Exists(System.IO.Path.Combine(d.FullName, "Morgott.UI.sln"))) d = d.Parent;
+            var src = System.IO.File.ReadAllText(System.IO.Path.Combine(d!.FullName, "src", "Morgott.UI", "InventoryScreen", "FullWindow.cs"));
+            var code = string.Join("\n", src.Split('\n').Where(l => !l.TrimStart().StartsWith("//")));
+            var apply = code.IndexOf("private static void Apply(", System.StringComparison.Ordinal);
+            var skip = code.IndexOf("if (!child.gameObject.activeSelf) continue;", apply, System.StringComparison.Ordinal);
+            var add = code.IndexOf("AddComponent<CanvasGroup>()", apply, System.StringComparison.Ordinal);
+            Assert.True(apply >= 0 && skip > apply && add > skip, "FullWindow.Apply must skip !child.gameObject.activeSelf before AddComponent<CanvasGroup>()");
+            Assert.Equal(add, code.IndexOf("AddComponent<CanvasGroup>()", System.StringComparison.Ordinal));
+        }
+
         [Fact]
         public void FadeWritesEndValuesAtOnceAndStepsAtMost60Hz()
         {

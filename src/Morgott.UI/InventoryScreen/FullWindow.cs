@@ -201,7 +201,7 @@ namespace Morgott.UI.InventoryScreen
             Restore();
         }
 
-        // Hide every root child that holds none of the open windows.
+        // Hide every active root child that holds none of the open windows.
         private static void Apply(Transform root)
         {
             var gui = InventoryGui.instance;
@@ -213,6 +213,9 @@ namespace Morgott.UI.InventoryScreen
                 // hidden here, every clone made under a full window (the enchanting page) inherited the group at alpha 0 and
                 // the disabled gate canvas and drew nothing (user 2026-11-08: no enchant result). Inactive, it draws nothing.
                 if (child == variant) continue;
+                // Inactive panels draw nothing; attaching a CanvasGroup before their UIGroupHandler.Awake() runs (e.g.
+                // prewarmed AB_BackpackPanel) binds m_canvasGroup and breaks them on later activation.
+                if (!child.gameObject.activeSelf) continue;
                 if (Find(child) != null) continue;
                 var h = new Hidden();
                 if (!child.TryGetComponent(out h.Group)) h.Group = child.gameObject.AddComponent<CanvasGroup>();

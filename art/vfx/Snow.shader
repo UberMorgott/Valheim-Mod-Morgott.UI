@@ -1,10 +1,14 @@
 // Morgott.Core ISnowVfx.Snow(): vanilla-style deep snow outside the Deep North (consumer: Patcher SnowTrails), drawn as an
 // extra opaque pass over a vanilla Heightmap chunk's own render mesh (Graphics.DrawMesh). Mirrors the Custom/Heightmap
 // Deep North vertex displacement (+Y only; Morgott.Patcher docs\terrain-tess-foot-ik.md "Formula"):
-//   wMountain = max(0, 1 - max(|c.r|, |c.g-1|, |c.b|, |c.a|)) (Mountain / DeepNorth colour)
+//   rawMtn    = max(0, 1 - max(|c.r|, |c.g-1|, |c.b|, |c.a|)) (Mountain / DeepNorth colour)
+//   wMountain = smoothstep(0.40, 0.70, rawMtn)                (match vanilla Mountain snow threshold; excludes low-c.g green foothills)
 //   wSnow     = max(wMountain, smoothstep(0.08, 0.14, _MorgottSeasonSnow) * (1 - wAsh) * drift) (seasonal winter covers non-Ashlands biomes in patchy drifts)
+//   worldCov  = wSnow * bare * smoothstep(0, 0.05, G) * smoothstep(_WaterLevel, _WaterLevel + 2.2, y) * smoothstep(_SlopeMin, _SlopeMin + 0.15, wn.y)
 //   base      = 0.1 * wMountain * bareMask                     (vanilla thin snow on Mountain only, so our surface starts on top of it)
-//   deep      = _DepthScale * wSnow * G * bare * smoothstep(_WaterLevel, _WaterLevel + 2.2, y)
+//   deep      = _DepthScale * worldCov * G                     (near deep drifts; fades smoothly into thin = min(0.06, _DepthScale * 0.25) * worldCov over _FadeNear.._FadeFar)
+// Visibility (v.color.x) on loaded Heightmap chunks (_LodHideDistance <= 0.001) depends strictly on world-space worldCov (and piece cutouts),
+// never on distance to _Center, eliminating any crawling fade-band clip at 44-56 m. Distant TerrainLod (_LodHideDistance > 0.001) keeps inner/horizon fades.
 // with G = Deep North depth noise baked per chunk by the consumer (_DepthTex over uv0, _DepthGrid texels per side, texel centres on the chunk grid),
 // _DepthScale = 2.1 x config scale (or thin distant snow depth on TerrainLod), m = the chunk's _ClearedMaskTex (dug / cultivated / paved stay bare
 // on Mountain / when seasonal snow is 0, bypassed for seasonal winter snow until trampled). Also cut by
@@ -71,7 +75,7 @@ Shader "Morgott/Snow"
         {
             float3 worldPos;
             float3 worldNormal;
-            float4 color : COLOR; // x dy, yzw SH L2 (vert repacks the vertex colour: tessellated surface shaders take no custom Input)
+            float4 color : COLOR; // x visibility (worldCov * pieceKeep), yzw SH L2 (vert repacks the vertex colour: tessellated surface shaders take no custom Input)
             float2 uv2_TrailTex;  // tl: metres from the trail mask origin, small numbers, exact pixel derivatives (world xz is ~1 mm grainy far out)
             INTERNAL_DATA
         };
@@ -123,7 +127,8 @@ Shader "Morgott/Snow"
             float3 wp = mul(unity_ObjectToWorld, v.vertex).xyz;
             float distToCenter = distance(wp.xz, _Center.xz);
             float4 c = v.color;
-            float wMountain = max(0, 1 - max(max(abs(c.r), abs(c.g - 1)), max(abs(c.b), abs(c.a))));
+            float rawMountain = max(0, 1 - max(max(abs(c.r), abs(c.g - 1)), max(abs(c.b), abs(c.a))));
+            float wMountain = smoothstep(0.40, 0.70, rawMountain);
             float wAsh = max(0, 1 - max(max(abs(c.r - 1), abs(c.g)), max(abs(c.b), abs(c.a - 1))));
             float seasonOn = smoothstep(0.08, 0.14, _MorgottSeasonSnow);
             float drift = 1;
@@ -140,14 +145,34 @@ Shader "Morgott/Snow"
             float n = max(1, _DepthGrid);
             float g = tex2Dlod(_DepthTex, float4(v.texcoord.xy * ((n - 1) / n) + 0.5 / n, 0, 0)).r;
             float3 wn = UnityObjectToWorldNormal(v.normal + float3(0, 1e-4, 0)); // never normalize a zero normal (NaN)
-            float deep = _DepthScale * wSnow * g * bare * smoothstep(_WaterLevel, _WaterLevel + 2.2, wp.y);
-            deep *= smoothstep(_SlopeMin, _SlopeMin + 0.15, wn.y) * (1 - smoothstep(_FadeNear, _FadeFar, distToCenter));
-            float innerFade = (_LodHideDistance > 0.001) ? smoothstep(_LodHideDistance - 6.0, _LodHideDistance + 6.0, distToCenter) : 1.0;
+            // Pure world-space visibility (independent of _Center distance; smoothstep on g keeps Deep North excluded where g == 0).
+            float worldCov = wSnow * bare * smoothstep(0.0, 0.05, g) * smoothstep(_WaterLevel, _WaterLevel + 2.2, wp.y) * smoothstep(_SlopeMin, _SlopeMin + 0.15, wn.y);
+            float nearAmt = 1.0 - smoothstep(_FadeNear, _FadeFar, distToCenter);
             float2 tl = wp.xz - _TrailRect.xy;
-            half t = Trail(tl);
             half shelter = Shelter(wp.xz);
             float shelterFade = 1.0 - smoothstep(0.05, 0.85, shelter);
-            float dyBase = max(deep * (1 - t), min(deep, 0.06) * (1 - smoothstep(0.92, 0.98, t))) * innerFade; // trail floor; pieces (1) cut it all
+            float dyBase, vis, gradScale;
+            if (_LodHideDistance <= 0.001)
+            {
+                float deep = _DepthScale * worldCov * g;
+                float thin = min(0.06, _DepthScale * 0.25) * worldCov;
+                float h = lerp(thin, deep, nearAmt);
+                half t = Trail(tl) * nearAmt;
+                float pieceKeep = 1.0 - smoothstep(0.92, 0.98, t);
+                dyBase = max(h * (1.0 - t), min(h, 0.06) * pieceKeep); // trail floor; pieces (1) cut it all
+                vis = worldCov * pieceKeep * step(1e-4, _DepthScale);
+                gradScale = h * nearAmt;
+            }
+            else
+            {
+                float innerFade = smoothstep(_LodHideDistance - 6.0, _LodHideDistance + 6.0, distToCenter);
+                float deep = _DepthScale * worldCov * g * nearAmt;
+                half t = Trail(tl);
+                float pieceKeep = 1.0 - smoothstep(0.92, 0.98, t);
+                dyBase = max(deep * (1.0 - t), min(deep, 0.06) * pieceKeep) * innerFade;
+                vis = worldCov * nearAmt * innerFade * pieceKeep * step(1e-4, _DepthScale);
+                gradScale = deep * innerFade;
+            }
             float dy = dyBase * shelterFade;
             float farLift = 0;
             if (_LodHideDistance > 100.0)
@@ -157,12 +182,12 @@ Shader "Morgott/Snow"
             }
             // Heightmap chunks are translation only: object y = world y.
             v.vertex.y += 0.1 * wMountain * bareMask + dy + farLift;
-            v.color = float4(dyBase, 0, 0, 0);
+            v.color = float4(vis, 0, 0, 0);
             v.texcoord1 = float4(tl, 0, 0); // read back as uv2_TrailTex (_TrailTex_ST stays identity)
 #if !defined(UNITY_PASS_SHADOWCASTER) // the caster only needs the height (and the clip)
             // Tilt the normal by the trail's slope (0.5 m central difference) so trail walls catch the light.
             float2 grad = float2(Trail(tl + float2(0.5, 0)) - Trail(tl - float2(0.5, 0)),
-                                 Trail(tl + float2(0, 0.5)) - Trail(tl - float2(0, 0.5))) * (deep * shelterFade); // d(-dy) per m
+                                 Trail(tl + float2(0, 0.5)) - Trail(tl - float2(0, 0.5))) * (gradScale * shelterFade); // d(-dy) per m
             float ny = max(wn.y, 0.05);
             float3 nw = normalize(float3(wn.x + grad.x * ny, ny, wn.z + grad.y * ny));
             v.normal = mul((float3x3)unity_WorldToObject, nw);
@@ -173,13 +198,15 @@ Shader "Morgott/Snow"
         void surf(Input IN, inout SurfaceOutput o)
         {
             float2 xz = IN.worldPos.xz;
-            if (_LodHideDistance > 0.001) clip(distance(xz, _Center.xz) - (_LodHideDistance - 6.5));
-            clip(IN.color.x - max(0.001, min(0.035, _DepthScale * 0.25))); // no deep snow here: vanilla terrain (and its thin snow) shows through
+            float distToCenter = distance(xz, _Center.xz);
+            if (_LodHideDistance > 0.001) clip(distToCenter - (_LodHideDistance - 6.5));
+            clip(IN.color.x - 0.05); // world-space visibility (independent of player distance on loaded chunks)
             float2 tl = IN.uv2_TrailTex;
             half shelter = Shelter(xz);
             float cov = 1.0 - smoothstep(0.55, 0.92, shelter + (Fbm(xz * 1.8) - 0.5) * 0.22);
             clip(cov - 0.02);
             float t = Trail(tl);
+            if (_LodHideDistance <= 0.001) t *= (1.0 - smoothstep(_FadeNear, _FadeFar, distToCenter));
             // |world gradient of t| from screen derivatives: [ddx(tl); ddy(tl)] g = (ddx t, ddy t), solved by Cramer
             float2 px = ddx(tl), py = ddy(tl), dt = float2(ddx(t), ddy(t));
             float det = px.x * py.y - px.y * py.x;

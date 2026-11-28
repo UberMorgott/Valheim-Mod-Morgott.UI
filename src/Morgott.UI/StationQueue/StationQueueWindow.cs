@@ -26,10 +26,12 @@ namespace Morgott.UI.StationQueue
     {
         public const string RootName = "MorgottStationQueue";
         private const float RefreshEvery = 0.5f;
-        private const int InputRows = 5, CardRows = 4, PickerRows = 6;
+        private const int InputRows = 5, FoodInputRows = 4, CardRows = 4, PickerRows = 6;
+        private const float NormalRowH = 80f, NormalRowStep = 84f, FoodRowH = 84f, FoodRowStep = 88f;
 
         private static StationQueueWindow _instance;
         private static int _closedFrame = -1;
+        private static GameObject _tooltipPrefab;
 
         // ---------------------------------------------------------------- harness entry points (reflection)
 
@@ -106,21 +108,31 @@ namespace Morgott.UI.StationQueue
         private TMP_Text _mStatus, _mHidden, _mPause, _sStatus, _sPause;
         private readonly List<InputRow> _rows = new List<InputRow>();
         private readonly List<Card> _cards = new List<Card>();
-        private RectTransform _rowsRt, _cardsRt, _addHint;
+        private RectTransform _rowsRt, _cardsRt, _addHint, _foodBar;
         private DragScroll _rowsDrag, _cardsDrag;
+        private StationFoodFilter _foodFilter;
+        private StationFoodSort _foodSort;
+        private bool _foodBarOn;
+        private readonly Image[][] _foodFilterRims = new Image[4][];
+        private readonly TMP_Text[] _foodFilterLabels = new TMP_Text[4];
+        private readonly Image[][] _foodSortRims = new Image[5][];
+        private readonly TMP_Text[] _foodSortLabels = new TMP_Text[5];
 
         private sealed class InputRow
         {
             public StationQueueWindow Owner;
             public RectTransform Rt;
             public CanvasGroup Group;
-            public Image Icon;
+            public Image Icon, Rule;
             public TMP_Text Badge, Name, Count;
+            public UITooltip Tip;
+            public ItemDrop TipItem;
             public string Item;
 
             public bool BeginDrag(PointerEventData e)
             {
                 if (Item == null) return false;
+                Owner.HideOwnTooltip();
                 Owner._dragItem = Item;
                 Owner._ghost.sprite = Icon.sprite;
                 Owner._ghost.transform.SetAsLastSibling();
@@ -159,12 +171,15 @@ namespace Morgott.UI.StationQueue
             public TMP_Text Num, Text, Pct, Fed, Chip, Status;
             public Image[] ChipRim, StatusRim;
             public Image ChipIcon;
+            public UITooltip Tip;
+            public ItemDrop TipItem;
             public int Index;
 
             public void OnClick() => Owner.EditorOpen(Index, null);
 
             public bool BeginDrag(PointerEventData e)
             {
+                Owner.HideOwnTooltip();
                 Owner._dragCard = Index;
                 Rt.SetAsLastSibling();
                 return true;
@@ -366,8 +381,55 @@ namespace Morgott.UI.StationQueue
         private static Color Muted => ThemeTokens.GetColor("color.state.disabled", Hex("#8A9096"));
         private static Color Sub => ThemeTokens.GetColor("color.stats.sub", Hex("#A9B3B7"));
         private static Color Missing => ThemeTokens.GetColor("color.text.missing", Hex("#E0413A"));
+        private static Color FoodHp => ThemeTokens.GetColor("color.hud.health", Hex("#C3262E"));
+        private static Color FoodStam => ThemeTokens.GetColor("color.hud.stamina", Hex("#E3B23C"));
+        private static Color FoodEitr => ThemeTokens.GetColor("color.craft.stat.eitr", Hex("#6FB6FF"));
         private static Color Dim => new Color(0.24f, 0.51f, 0.56f, 0.55f);
         private static string W(string key) => Words.Get("$ui_sq_" + key);
+
+        private static GameObject TooltipPrefab()
+        {
+            if (_tooltipPrefab) return _tooltipPrefab;
+            var gui = InventoryGui.instance;
+            var element = gui && gui.m_playerGrid && gui.m_playerGrid.m_elementPrefab
+                ? gui.m_playerGrid.m_elementPrefab.GetComponent<InventoryElement>()
+                : null;
+            if (element && element.m_tooltip && element.m_tooltip.m_tooltipPrefab)
+                return _tooltipPrefab = element.m_tooltip.m_tooltipPrefab;
+            var list = gui ? gui.m_recipeRequirementList : null;
+            if (list != null && list.Length > 0 && list[0] && list[0].TryGetComponent<UITooltip>(out var reqTip) && reqTip.m_tooltipPrefab)
+                return _tooltipPrefab = reqTip.m_tooltipPrefab;
+            return null;
+        }
+
+        private static UITooltip AddTip(GameObject go)
+        {
+            var tip = go.AddComponent<UITooltip>();
+            tip.m_tooltipPrefab = TooltipPrefab();
+            return tip;
+        }
+
+        private static void SetItemTooltip(UITooltip tip, ref ItemDrop cached, ItemDrop item)
+        {
+            if (!tip) return;
+            if (!tip.m_tooltipPrefab) tip.m_tooltipPrefab = TooltipPrefab();
+            if (cached == item) return;
+            cached = item;
+            if (!item || item.m_itemData?.m_shared == null)
+            {
+                tip.Set("", "");
+                return;
+            }
+            var shared = item.m_itemData.m_shared;
+            var text = ItemBrowser.Browser.ItemTip(item.name, 1, Mathf.Max(1, shared.m_maxQuality)) ?? item.m_itemData.GetTooltip();
+            tip.Set(shared.m_name ?? "", text ?? "");
+        }
+
+        private void HideOwnTooltip()
+        {
+            if (UITooltip.m_current && _root && UITooltip.m_current.transform.IsChildOf(_root))
+                UITooltip.HideTooltip();
+        }
 
         // ---------------------------------------------------------------- lifecycle
 
@@ -455,6 +517,10 @@ namespace Morgott.UI.StationQueue
             }
             _station = station;
             _inScroll = _cardScroll = 0;
+            _foodFilter = StationFoodFilter.All;
+            _foodSort = StationFoodSort.Default;
+            foreach (var r in _rows) r.TipItem = null;
+            foreach (var c in _cards) c.TipItem = null;
             _editing = false;
             _singleDraft = null;
             _dragCard = _hoverCard = -1; // a Hud destroyed mid-drag never ran Hide
@@ -472,6 +538,7 @@ namespace Morgott.UI.StationQueue
                 LastCloseReason = why;
                 Plugin.Log.LogInfo($"[StationQueue] window closed: {why}");
             }
+            HideOwnTooltip();
             if (_root && _root.gameObject.activeSelf) _closedFrame = Time.frameCount;
             _station = null;
             _editing = false;
@@ -536,6 +603,14 @@ namespace Morgott.UI.StationQueue
                     ? (input.Output ? input.Output : input.Item)
                     : (input.Item ? input.Item : input.Output))
                 : Item(key);
+
+        private static bool IsFoodItem(ItemDrop d) =>
+            d && d.m_itemData?.m_shared is ItemDrop.ItemData.SharedData s &&
+            s.m_itemType == ItemDrop.ItemData.ItemType.Consumable &&
+            StationQueueMath.IsFood(s.m_food, s.m_foodStamina, s.m_foodEitr);
+
+        private static ItemDrop FoodItem(StationQueueInput input, ItemDrop display) =>
+            IsFoodItem(display) ? display : (input != null && IsFoodItem(input.Output) ? input.Output : null);
         private int InputNet(string key) => FindInputByKey(key) is StationQueueInput i ? i.Network : Net(key);
         private string OutputOf(string key) => FindInputByKey(key) is StationQueueInput i && i.Output ? i.Output.name : null;
 
@@ -597,30 +672,110 @@ namespace Morgott.UI.StationQueue
 
             // inputs: known only (0 in the network = dimmed), unknown hidden with a footer note
             var known = new List<StationQueueInput>();
-            foreach (var i in _state.Inputs) if (i.Known && (i.Item || i.Output) && !string.IsNullOrEmpty(i.Key)) known.Add(i);
-            _inScroll = Mathf.Clamp(_inScroll, 0, Mathf.Max(0, known.Count - InputRows));
+            var displays = new List<ItemDrop>();
+            var foods = new List<ItemDrop>();
+            var anyFood = false;
+            foreach (var i in _state.Inputs)
+            {
+                if (!i.Known || (!i.Item && !i.Output) || string.IsNullOrEmpty(i.Key)) continue;
+                var display = DisplayItem(i, i.Key);
+                var food = FoodItem(i, display);
+                if (food) anyFood = true;
+                known.Add(i);
+                displays.Add(display);
+                foods.Add(food);
+            }
+            _foodBarOn = anyFood;
+            if (!_foodBarOn)
+            {
+                _foodFilter = StationFoodFilter.All;
+                _foodSort = StationFoodSort.Default;
+            }
+            SetActive(_foodBar, _foodBarOn);
+            if (_foodBarOn) StyleFoodBar();
+
+            var visibleRows = _foodBarOn ? FoodInputRows : InputRows;
+            var rowH = _foodBarOn ? FoodRowH : NormalRowH;
+            var rowStep = _foodBarOn ? FoodRowStep : NormalRowStep;
+            Put(_rowsRt, 28f, _foodBarOn ? 222f : 158f, 400f, visibleRows * rowStep);
+
+            List<int> order;
+            if (_foodBarOn)
+            {
+                var infos = new List<FoodInputInfo>(known.Count);
+                for (var i = 0; i < known.Count; i++)
+                {
+                    var fs = foods[i] ? foods[i].m_itemData.m_shared : null;
+                    infos.Add(new FoodInputInfo(i, Name(displays[i]), known[i].Network, fs != null,
+                        fs?.m_food ?? 0f, fs?.m_foodStamina ?? 0f, fs?.m_foodEitr ?? 0f));
+                }
+                order = StationQueueMath.FilterAndSortInputs(infos, _foodFilter, _foodSort);
+            }
+            else
+            {
+                order = new List<int>(known.Count);
+                for (var i = 0; i < known.Count; i++) order.Add(i);
+            }
+
+            _inScroll = Mathf.Clamp(_inScroll, 0, Mathf.Max(0, order.Count - visibleRows));
             var subHex = ColorUtility.ToHtmlStringRGB(Sub);
             var missingHex = ColorUtility.ToHtmlStringRGB(Missing);
+            var hpHex = ColorUtility.ToHtmlStringRGB(FoodHp);
+            var stamHex = ColorUtility.ToHtmlStringRGB(FoodStam);
+            var eitrHex = ColorUtility.ToHtmlStringRGB(FoodEitr);
+            var hpWord = W("food_hp");
+            var stamWord = W("food_stam");
+            var eitrWord = W("food_eitr");
             for (var r = 0; r < InputRows; r++)
             {
                 var row = _rows[r];
                 var k = r + _inScroll;
-                SetActive(row.Rt, k < known.Count);
-                if (k >= known.Count) continue;
-                var input = known[k];
-                var display = DisplayItem(input, input.Key);
+                var show = r < visibleRows && k < order.Count;
+                if (!show && row.Tip && UITooltip.m_current == row.Tip) UITooltip.HideTooltip();
+                SetActive(row.Rt, show);
+                if (!show) continue;
+                var idx = order[k];
+                var input = known[idx];
+                var display = displays[idx];
+                var food = foods[idx];
                 var title = StationQueueMath.DisplayName(Name(display), input.OutputAmount, input.ApproximateYield);
                 var hasIng = input.Ingredients != null && input.Ingredients.Count > 0;
+                var foodLine = food
+                    ? StationQueueMath.FoodStatsText(food.m_itemData.m_shared.m_food, food.m_itemData.m_shared.m_foodStamina, food.m_itemData.m_shared.m_foodEitr,
+                        hpWord, stamWord, eitrWord, hpHex, stamHex, eitrHex, _foodSort)
+                    : "";
+                var hasFood = foodLine.Length > 0;
+                Put(row.Rt, 0f, r * rowStep, 400f, rowH);
+                Put(row.Name, 84f, 0f, 200f, rowH);
+                Put(row.Count, 284f, 0f, 60f, rowH);
+                Put(row.Rule, 84f, rowH + 1f, 316f, 1f);
                 row.Item = input.Key;
                 row.Icon.sprite = Icon(display);
                 row.Icon.enabled = row.Icon.sprite;
                 row.Badge.text = row.Count.text = StationQueueMath.Group(input.Network);
-                row.Name.richText = hasIng;
-                row.Name.fontSize = hasIng ? 18.5f : 21f;
-                row.Name.text = hasIng
-                    ? title + "\n<size=14>" + FormatIngredients(input.Ingredients, subHex, missingHex) + "</size>"
-                    : title;
+                row.Name.richText = hasIng || hasFood;
+                if (hasFood && hasIng)
+                {
+                    row.Name.fontSize = 17f;
+                    row.Name.text = title + "\n<size=13.5>" + foodLine + "</size>\n<size=13>" + FormatIngredients(input.Ingredients, subHex, missingHex) + "</size>";
+                }
+                else if (hasFood)
+                {
+                    row.Name.fontSize = 19f;
+                    row.Name.text = title + "\n<size=14>" + foodLine + "</size>";
+                }
+                else if (hasIng)
+                {
+                    row.Name.fontSize = 18.5f;
+                    row.Name.text = title + "\n<size=14>" + FormatIngredients(input.Ingredients, subHex, missingHex) + "</size>";
+                }
+                else
+                {
+                    row.Name.fontSize = 21f;
+                    row.Name.text = title;
+                }
                 row.Group.alpha = input.Network > 0 ? 1f : 0.5f;
+                SetItemTooltip(row.Tip, ref row.TipItem, display);
             }
             SetActive(_mHidden, known.Count < _state.Inputs.Count);
 
@@ -632,6 +787,7 @@ namespace Morgott.UI.StationQueue
             {
                 var card = _cards[c];
                 var k = c + _cardScroll;
+                if (k >= entries.Count && card.Tip && UITooltip.m_current == card.Tip) UITooltip.HideTooltip();
                 SetActive(card.Rt, k < entries.Count);
                 if (k >= entries.Count) continue;
                 shown++;
@@ -656,6 +812,7 @@ namespace Morgott.UI.StationQueue
             card.Icon.sprite = Icon(item);
             card.Icon.enabled = card.Icon.sprite;
             card.Text.text = StationQueueMath.CardText(e, displayName, Name(e.Condition), W("card_until"), W("card_keep"), outName);
+            SetItemTooltip(card.Tip, ref card.TipItem, item);
 
             var entryStatus = StationQueueMath.EntryStatus(e.Id, index, _state.Active, _state.Status, _state.EntryStatuses);
             var active = entryStatus == StationQueueEntryStatus.Running;
@@ -1095,18 +1252,19 @@ namespace Morgott.UI.StationQueue
 
             // inputs column
             Section(_multi, "InputsLabel", W("inputs"), 28f, 116f);
+            BuildFoodBar(_multi);
             _rowsRt = NewRect("Inputs", _multi);
-            Put(_rowsRt, 28f, 158f, 400f, InputRows * 84f);
+            Put(_rowsRt, 28f, 158f, 400f, InputRows * NormalRowStep);
             WheelOn(_rowsRt, d => { _inScroll -= Math.Sign(d); RefreshAll(); });
             _rowsDrag = _rowsRt.gameObject.AddComponent<DragScroll>();
             _rowsDrag.AllowLeft = false;
-            _rowsDrag.StepSize = () => 84f;
+            _rowsDrag.StepSize = () => _foodBarOn ? FoodRowStep : NormalRowStep;
             _rowsDrag.OnStep = (steps, _) => { _inScroll += steps; RefreshAll(); };
             for (var i = 0; i < InputRows; i++) _rows.Add(NewInputRow(_rowsRt, i));
             _mHidden = Txt(_multi, "UnknownHidden", "text.muted", TextAlignmentOptions.Center, 18f);
             _mHidden.text = W("unknown_hidden");
             _mHidden.color = Muted;
-            Put(_mHidden, 28f, 158f + InputRows * 84f + 4f, 400f, 26f);
+            Put(_mHidden, 28f, 158f + InputRows * NormalRowStep + 4f, 400f, 26f);
             Put(Rule(_multi, "SideRule", Dim), 446f, 116f, 1f, 480f);
 
             // queue column
@@ -1156,14 +1314,112 @@ namespace Morgott.UI.StationQueue
             Put(t, x, y, 300f, 36f);
         }
 
+        private void BuildFoodBar(Transform parent)
+        {
+            _foodBar = NewRect("FoodBar", parent);
+            Put(_foodBar, 28f, 154f, 400f, 64f);
+
+            var fLab = Txt(_foodBar, "FilterLabel", "text.muted", TextAlignmentOptions.Left, 13.5f);
+            fLab.color = Sub;
+            fLab.text = W("food_filter");
+            fLab.enableAutoSizing = true;
+            fLab.fontSizeMin = 11f;
+            fLab.fontSizeMax = 13.5f;
+            Put(fLab, 0f, 0f, 56f, 28f);
+
+            string[] fKeys = { "food_all", "food_hp", "food_stam", "food_eitr" };
+            float[] fWidths = { 82f, 83f, 83f, 82f };
+            var x = 58f;
+            for (var i = 0; i < fKeys.Length; i++)
+            {
+                var b = Btn(_foodBar, "FoodFilter" + i, "field", out var label, new IntClick(SetFoodFilter, i).Invoke);
+                label.text = W(fKeys[i]);
+                label.fontSize = 14.5f;
+                label.enableAutoSizing = true;
+                label.fontSizeMin = 11f;
+                label.fontSizeMax = 14.5f;
+                _foodFilterLabels[i] = label;
+                _foodFilterRims[i] = Rim(b.transform);
+                Put(b, x, 0f, fWidths[i], 28f);
+                x += fWidths[i] + 4f;
+            }
+
+            var sLab = Txt(_foodBar, "SortLabel", "text.muted", TextAlignmentOptions.Left, 13.5f);
+            sLab.color = Sub;
+            sLab.text = W("food_sort");
+            sLab.enableAutoSizing = true;
+            sLab.fontSizeMin = 11f;
+            sLab.fontSizeMax = 13.5f;
+            Put(sLab, 0f, 32f, 56f, 28f);
+
+            string[] sKeys = { "food_sort_def", "food_hp", "food_stam", "food_eitr", "food_sort_qty" };
+            float[] sWidths = { 68f, 54f, 68f, 64f, 72f };
+            x = 58f;
+            for (var i = 0; i < sKeys.Length; i++)
+            {
+                var b = Btn(_foodBar, "FoodSort" + i, "field", out var label, new IntClick(SetFoodSort, i).Invoke);
+                label.text = W(sKeys[i]);
+                label.fontSize = 14f;
+                label.enableAutoSizing = true;
+                label.fontSizeMin = 11f;
+                label.fontSizeMax = 14f;
+                _foodSortLabels[i] = label;
+                _foodSortRims[i] = Rim(b.transform);
+                Put(b, x, 32f, sWidths[i], 28f);
+                x += sWidths[i] + 4f;
+            }
+
+            Put(Rule(_foodBar, "FoodRule", new Color(Dim.r, Dim.g, Dim.b, 0.45f)), 0f, 63f, 400f, 1f);
+            _foodBar.gameObject.SetActive(false);
+        }
+
+        private void StyleFoodBar()
+        {
+            Color[] fColors = { Gold, FoodHp, FoodStam, FoodEitr };
+            for (var i = 0; i < _foodFilterLabels.Length; i++)
+            {
+                var on = (int)_foodFilter == i;
+                SetRim(_foodFilterRims[i], on ? Cyan : Dim);
+                _foodFilterLabels[i].color = on ? fColors[i] : Sub;
+            }
+            string[] sKeys = { "food_sort_def", "food_hp", "food_stam", "food_eitr", "food_sort_qty" };
+            Color[] sColors = { Gold, FoodHp, FoodStam, FoodEitr, Gold };
+            for (var i = 0; i < _foodSortLabels.Length; i++)
+            {
+                var on = (int)_foodSort == i;
+                SetRim(_foodSortRims[i], on ? Cyan : Dim);
+                _foodSortLabels[i].color = on ? sColors[i] : Sub;
+                _foodSortLabels[i].text = on && i > 0 ? W(sKeys[i]) + "↓" : W(sKeys[i]);
+            }
+        }
+
+        private void SetFoodFilter(int filter)
+        {
+            var next = (StationFoodFilter)filter;
+            if (_foodFilter == next) return;
+            _foodFilter = next;
+            _inScroll = 0;
+            RefreshAll();
+        }
+
+        private void SetFoodSort(int sort)
+        {
+            var next = (StationFoodSort)sort;
+            if (_foodSort == next) return;
+            _foodSort = next;
+            _inScroll = 0;
+            RefreshAll();
+        }
+
         private InputRow NewInputRow(RectTransform parent, int i)
         {
             var row = new InputRow { Owner = this, Rt = NewRect("Row" + i, parent) };
-            Put(row.Rt, 0f, i * 84f, 400f, 80f);
+            Put(row.Rt, 0f, i * NormalRowStep, 400f, NormalRowH);
             var hit = row.Rt.gameObject.AddComponent<Image>(); // drag source (LMB onto the queue appends)
             hit.color = Color.clear;
             hit.raycastTarget = true;
             DollCell.Mark(hit, "content", "station queue input row drag area");
+            row.Tip = AddTip(row.Rt.gameObject);
             var drag = row.Rt.gameObject.AddComponent<DragHandle>();
             drag.RightScroll = _rowsDrag;
             drag.Begin = row.BeginDrag;
@@ -1173,14 +1429,15 @@ namespace Morgott.UI.StationQueue
             row.Icon = SlotIcon(row.Rt, 0f, 6f, 68f, out row.Badge);
             row.Name = Txt(row.Rt, "Name", "text.body", TextAlignmentOptions.Left, 21f);
             row.Name.textWrappingMode = TextWrappingModes.Normal;
-            Put(row.Name, 84f, 0f, 200f, 80f);
+            Put(row.Name, 84f, 0f, 200f, NormalRowH);
             row.Count = Txt(row.Rt, "Count", "text.body", TextAlignmentOptions.Right, 21f);
-            Put(row.Count, 284f, 0f, 60f, 80f);
+            Put(row.Count, 284f, 0f, 60f, NormalRowH);
             var plus = Btn(row.Rt, "Add", "button.icon", out var pl, row.OnAddClick);
             pl.text = "+";
             pl.fontSize = 26f;
             Put(plus, 354f, 20f, 40f, 40f);
-            Put(Rule(row.Rt, "Rule", new Color(Dim.r, Dim.g, Dim.b, 0.3f)), 84f, 81f, 316f, 1f);
+            row.Rule = Rule(row.Rt, "Rule", new Color(Dim.r, Dim.g, Dim.b, 0.3f));
+            Put(row.Rule, 84f, NormalRowH + 1f, 316f, 1f);
             return row;
         }
 
@@ -1191,6 +1448,7 @@ namespace Morgott.UI.StationQueue
             Destroy(unused.gameObject);
             card.Rt = (RectTransform)plate.transform;
             Put(card.Rt, 0f, i * CardStep, CardW, CardH);
+            card.Tip = AddTip(card.Rt.gameObject);
             card.Rim = Rim(card.Rt);
             // grip: 2 x 3 dots, LMB drag reorders
             var grip = Img(card.Rt, "Grip", "ib.rule", true);

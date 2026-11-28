@@ -5,6 +5,30 @@ using Morgott.Core;
 
 namespace Morgott.UI.StationQueue
 {
+    internal enum StationFoodFilter { All = 0, Health = 1, Stamina = 2, Eitr = 3 }
+    internal enum StationFoodSort { Default = 0, Health = 1, Stamina = 2, Eitr = 3, Qty = 4 }
+    internal enum StationFoodKind { None = 0, Health = 1, Stamina = 2, Eitr = 3, Balanced = 4 }
+
+    internal readonly struct FoodInputInfo
+    {
+        public readonly int Index;
+        public readonly string Name;
+        public readonly int Network;
+        public readonly bool IsFood;
+        public readonly float Health, Stamina, Eitr;
+
+        public FoodInputInfo(int index, string name, int network, bool isFood, float health, float stamina, float eitr)
+        {
+            Index = index;
+            Name = name ?? "";
+            Network = network;
+            IsFood = isFood;
+            Health = health;
+            Stamina = stamina;
+            Eitr = eitr;
+        }
+    }
+
     // Pure text / list math of the station queue window (no Unity): window kind, card / summary / header texts, Russian
     // plurals, list edits. Templates are the localized "$ui_sq_*" words ({0}.. placeholders), passed in by the window.
     internal static class StationQueueMath
@@ -416,5 +440,97 @@ namespace Morgott.UI.StationQueue
         // Picker search: case-insensitive substring, empty query = all.
         public static bool Matches(string name, string query) =>
             string.IsNullOrEmpty(query) || (name ?? "").IndexOf(query.Trim(), StringComparison.OrdinalIgnoreCase) >= 0;
+
+        // Food classification & filtering (matches StageRules.FoodFocus: eitr dominant -> Eitr, hp/stam within 20 % -> Balanced).
+        public static bool IsFood(float health, float stamina, float eitr) => health > 0f || stamina > 0f || eitr > 0f;
+
+        public static StationFoodKind ClassifyFood(float health, float stamina, float eitr)
+        {
+            if (!IsFood(health, stamina, eitr)) return StationFoodKind.None;
+            if (eitr > 0f && eitr >= health && eitr >= stamina) return StationFoodKind.Eitr;
+            var hi = Math.Max(health, stamina);
+            if (Math.Min(health, stamina) >= hi * 0.8f) return StationFoodKind.Balanced;
+            return health > stamina ? StationFoodKind.Health : StationFoodKind.Stamina;
+        }
+
+        public static bool MatchesFoodFilter(StationFoodFilter filter, bool isFood, float health, float stamina, float eitr)
+        {
+            if (filter == StationFoodFilter.All) return true;
+            if (!isFood) return false;
+            if (filter == StationFoodFilter.Eitr) return eitr > 0f;
+            var kind = ClassifyFood(health, stamina, eitr);
+            if (filter == StationFoodFilter.Health) return kind == StationFoodKind.Health || kind == StationFoodKind.Balanced;
+            if (filter == StationFoodFilter.Stamina) return kind == StationFoodKind.Stamina || kind == StationFoodKind.Balanced;
+            return true;
+        }
+
+        public static int CompareFoodInput(in FoodInputInfo a, in FoodInputInfo b, StationFoodSort sort)
+        {
+            if (sort == StationFoodSort.Default) return a.Index.CompareTo(b.Index);
+            var c = 0;
+            if (sort == StationFoodSort.Qty)
+            {
+                c = b.Network.CompareTo(a.Network);
+            }
+            else
+            {
+                if (a.IsFood != b.IsFood) return a.IsFood ? -1 : 1;
+                if (a.IsFood)
+                {
+                    var av = sort == StationFoodSort.Health ? a.Health : sort == StationFoodSort.Stamina ? a.Stamina : a.Eitr;
+                    var bv = sort == StationFoodSort.Health ? b.Health : sort == StationFoodSort.Stamina ? b.Stamina : b.Eitr;
+                    c = bv.CompareTo(av);
+                }
+            }
+            if (c == 0) c = string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            return c != 0 ? c : a.Index.CompareTo(b.Index);
+        }
+
+        public static List<int> FilterAndSortInputs(IReadOnlyList<FoodInputInfo> items, StationFoodFilter filter, StationFoodSort sort)
+        {
+            var matched = new List<FoodInputInfo>(items?.Count ?? 0);
+            if (items != null)
+            {
+                for (var i = 0; i < items.Count; i++)
+                {
+                    var it = items[i];
+                    if (MatchesFoodFilter(filter, it.IsFood, it.Health, it.Stamina, it.Eitr)) matched.Add(it);
+                }
+            }
+            if (sort != StationFoodSort.Default)
+            {
+                matched.Sort(sort switch
+                {
+                    StationFoodSort.Health => static (a, b) => CompareFoodInput(a, b, StationFoodSort.Health),
+                    StationFoodSort.Stamina => static (a, b) => CompareFoodInput(a, b, StationFoodSort.Stamina),
+                    StationFoodSort.Eitr => static (a, b) => CompareFoodInput(a, b, StationFoodSort.Eitr),
+                    _ => static (a, b) => CompareFoodInput(a, b, StationFoodSort.Qty),
+                });
+            }
+            var result = new List<int>(matched.Count);
+            for (var i = 0; i < matched.Count; i++) result.Add(matched[i].Index);
+            return result;
+        }
+
+        // Inline color-coded food stats line (shows stats > 0; bolds active sort stat; single space when 3 stats to stay 1-line).
+        public static string FoodStatsText(float health, float stamina, float eitr,
+            string hpLabel, string stamLabel, string eitrLabel,
+            string hpHex, string stamHex, string eitrHex,
+            StationFoodSort highlight = StationFoodSort.Default)
+        {
+            var parts = new List<string>(3);
+            if (health > 0f) parts.Add(StatPart(health, hpLabel, hpHex, highlight == StationFoodSort.Health));
+            if (stamina > 0f) parts.Add(StatPart(stamina, stamLabel, stamHex, highlight == StationFoodSort.Stamina));
+            if (eitr > 0f) parts.Add(StatPart(eitr, eitrLabel, eitrHex, highlight == StationFoodSort.Eitr));
+            return parts.Count == 0 ? "" : string.Join(parts.Count >= 3 ? " " : "  ", parts);
+        }
+
+        private static string StatPart(float value, string label, string hex, bool bold)
+        {
+            var n = ((int)Math.Round(value, MidpointRounding.AwayFromZero)).ToString(CultureInfo.InvariantCulture);
+            var body = string.IsNullOrEmpty(label) ? n : label + " " + n;
+            if (bold) body = "<b>" + body + "</b>";
+            return string.IsNullOrEmpty(hex) ? body : $"<color=#{hex}>{body}</color>";
+        }
     }
 }

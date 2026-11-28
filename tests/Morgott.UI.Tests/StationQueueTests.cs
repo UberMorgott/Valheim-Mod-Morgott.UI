@@ -577,5 +577,99 @@ namespace Morgott.UI.Tests
                 e, "Морковь ×≈15", "", 0, "{0}: {1}", "{0}", "", null, null,
                 outputAmount: 15, yieldCountTemplate: "{0}: {1} раз → {2} шт., затем следующая запись.", approximate: true));
         }
+
+        [Fact]
+        public void FoodClassificationMatchesDominantStatAndBalanced()
+        {
+            Assert.False(StationQueueMath.IsFood(0f, 0f, 0f));
+            Assert.True(StationQueueMath.IsFood(50f, 16f, 0f));
+            Assert.True(StationQueueMath.IsFood(0f, 0f, 25f));
+
+            Assert.Equal(StationFoodKind.None, StationQueueMath.ClassifyFood(0f, 0f, 0f));
+            Assert.Equal(StationFoodKind.Health, StationQueueMath.ClassifyFood(85f, 28f, 0f));
+            Assert.Equal(StationFoodKind.Stamina, StationQueueMath.ClassifyFood(26f, 80f, 0f));
+            Assert.Equal(StationFoodKind.Eitr, StationQueueMath.ClassifyFood(28f, 14f, 85f));
+            Assert.Equal(StationFoodKind.Balanced, StationQueueMath.ClassifyFood(33f, 33f, 0f));
+            Assert.Equal(StationFoodKind.Balanced, StationQueueMath.ClassifyFood(50f, 45f, 0f)); // within 20%
+            Assert.Equal(StationFoodKind.Balanced, StationQueueMath.ClassifyFood(65f, 65f, 33f)); // Mistlands feast
+
+            // Eitr filter includes both pure eitr foods and hybrid eitr feasts; balanced foods match HP and Stamina.
+            Assert.True(StationQueueMath.MatchesFoodFilter(StationFoodFilter.All, false, 0f, 0f, 0f));
+            Assert.False(StationQueueMath.MatchesFoodFilter(StationFoodFilter.Health, false, 0f, 0f, 0f));
+            Assert.True(StationQueueMath.MatchesFoodFilter(StationFoodFilter.Health, true, 85f, 28f, 0f));
+            Assert.False(StationQueueMath.MatchesFoodFilter(StationFoodFilter.Stamina, true, 85f, 28f, 0f));
+            Assert.True(StationQueueMath.MatchesFoodFilter(StationFoodFilter.Stamina, true, 26f, 80f, 0f));
+            Assert.True(StationQueueMath.MatchesFoodFilter(StationFoodFilter.Health, true, 33f, 33f, 0f));
+            Assert.True(StationQueueMath.MatchesFoodFilter(StationFoodFilter.Stamina, true, 33f, 33f, 0f));
+            Assert.False(StationQueueMath.MatchesFoodFilter(StationFoodFilter.Eitr, true, 33f, 33f, 0f));
+            Assert.True(StationQueueMath.MatchesFoodFilter(StationFoodFilter.Eitr, true, 28f, 14f, 85f));
+            Assert.False(StationQueueMath.MatchesFoodFilter(StationFoodFilter.Health, true, 28f, 14f, 85f));
+            Assert.True(StationQueueMath.MatchesFoodFilter(StationFoodFilter.Eitr, true, 65f, 65f, 33f));
+            Assert.True(StationQueueMath.MatchesFoodFilter(StationFoodFilter.Health, true, 65f, 65f, 33f));
+        }
+
+        [Fact]
+        public void FoodFilterAndSortOrderWithNameTieBreak()
+        {
+            var items = new[]
+            {
+                new FoodInputInfo(0, "Mead base", 20, false, 0f, 0f, 0f),
+                new FoodInputInfo(1, "Bread", 5, true, 23f, 70f, 0f),
+                new FoodInputInfo(2, "Sausages", 12, true, 55f, 18f, 0f),
+                new FoodInputInfo(3, "Seeker aspic", 8, true, 28f, 14f, 85f),
+                new FoodInputInfo(4, "Apple pie", 12, true, 55f, 18f, 0f),
+                new FoodInputInfo(5, "Wolf jerky", 3, true, 33f, 33f, 0f),
+            };
+
+            // Default preserves input order.
+            Assert.Equal(new[] { 0, 1, 2, 3, 4, 5 }, StationQueueMath.FilterAndSortInputs(items, StationFoodFilter.All, StationFoodSort.Default));
+
+            // Filter HP: Sausages, Apple pie, Wolf jerky (non-food & stamina/eitr excluded).
+            Assert.Equal(new[] { 4, 2, 5 }, StationQueueMath.FilterAndSortInputs(items, StationFoodFilter.Health, StationFoodSort.Health));
+
+            // Filter Stamina: Bread, Wolf jerky.
+            Assert.Equal(new[] { 1, 5 }, StationQueueMath.FilterAndSortInputs(items, StationFoodFilter.Stamina, StationFoodSort.Stamina));
+
+            // Filter Eitr: Seeker aspic.
+            Assert.Equal(new[] { 3 }, StationQueueMath.FilterAndSortInputs(items, StationFoodFilter.Eitr, StationFoodSort.Eitr));
+
+            // Sort by Health on All: foods first descending (tie-break Apple pie before Sausages), non-food last.
+            Assert.Equal(new[] { 4, 2, 5, 3, 1, 0 }, StationQueueMath.FilterAndSortInputs(items, StationFoodFilter.All, StationFoodSort.Health));
+
+            // Sort by Qty descending, tie-break by Name (Apple pie before Sausages at qty 12).
+            Assert.Equal(new[] { 0, 4, 2, 3, 1, 5 }, StationQueueMath.FilterAndSortInputs(items, StationFoodFilter.All, StationFoodSort.Qty));
+        }
+
+        [Fact]
+        public void FoodStatsTextFormatsColorCodedCompactLine()
+        {
+            Assert.Equal("", StationQueueMath.FoodStatsText(0f, 0f, 0f, "HP", "Stam", "Eitr", "C3262E", "E3B23C", "6FB6FF"));
+
+            var two = StationQueueMath.FoodStatsText(50f, 16f, 0f, "ХП", "Стам", "Эйтр", "C3262E", "E3B23C", "6FB6FF");
+            Assert.Equal("<color=#C3262E>ХП 50</color>  <color=#E3B23C>Стам 16</color>", two);
+
+            var three = StationQueueMath.FoodStatsText(28f, 14f, 85f, "HP", "Stam", "Eitr", "C3262E", "E3B23C", "6FB6FF", StationFoodSort.Eitr);
+            Assert.Equal("<color=#C3262E>HP 28</color> <color=#E3B23C>Stam 14</color> <color=#6FB6FF><b>Eitr 85</b></color>", three);
+        }
+
+        [Fact]
+        public void FoodBarTranslationsExistAndFitCompactButtons()
+        {
+            var en = LoadTranslations("English");
+            var ru = LoadTranslations("Russian");
+            string[] keys =
+            {
+                "ui_sq_food_filter", "ui_sq_food_sort", "ui_sq_food_all",
+                "ui_sq_food_hp", "ui_sq_food_stam", "ui_sq_food_eitr",
+                "ui_sq_food_sort_def", "ui_sq_food_sort_qty",
+            };
+            foreach (var k in keys)
+            {
+                Assert.True(en.TryGetValue(k, out var ev) && !string.IsNullOrWhiteSpace(ev), $"English.json missing {k}");
+                Assert.True(ru.TryGetValue(k, out var rv) && !string.IsNullOrWhiteSpace(rv), $"Russian.json missing {k}");
+                Assert.True(ev.Length <= 8, $"EN food bar label '{ev}' too long for compact button");
+                Assert.True(rv.Length <= 8, $"RU food bar label '{rv}' too long for compact button");
+            }
+        }
     }
 }
