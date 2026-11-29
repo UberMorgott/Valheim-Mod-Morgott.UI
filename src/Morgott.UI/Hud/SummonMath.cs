@@ -51,5 +51,10 @@ namespace Morgott.UI.PlayerHud
 
         // Left edge of frame i (reference px) for frames `size` wide with `gap` between them.
         public static float FrameX(int index, float size, float gap) => index * (size + gap);
+
+        // Immediate HUD refresh when held hand items or the mirrored mt_sum_ui buffer reference changed (e.g. Staff A -> Staff B while HUD is already visible).
+        public static bool NeedsImmediateRefresh(object prevLeft, object curLeft, object prevRight, object curRight,
+            byte[] prevUi, byte[] curUi) =>
+            !ReferenceEquals(prevLeft, curLeft) || !ReferenceEquals(prevRight, curRight) || !ReferenceEquals(prevUi, curUi);
     }
 }

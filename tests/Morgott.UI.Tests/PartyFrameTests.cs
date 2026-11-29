@@ -202,5 +202,19 @@ namespace Morgott.UI.Tests
             Assert.Contains("{ \"token\": \"size.hud.party.y\", \"value\": 16 }", text);
             Assert.Contains("{ \"token\": \"scale.hud.party\", \"value\": 2 }", text);
         }
+
+        [Fact]
+        public void Immediate_refresh_triggers_on_staff_swap_or_ui_packet_change()
+        {
+            var staffA = new object();
+            var staffB = new object();
+            var uiA = new byte[] { 1, 0, 0, 0, 1, 0, 0, 0 };
+            var uiB = new byte[] { 1, 0, 0, 0, 0, 0, 0, 0 };
+
+            Assert.False(SummonMath.NeedsImmediateRefresh(staffA, staffA, null, null, uiA, uiA));
+            Assert.True(SummonMath.NeedsImmediateRefresh(staffA, staffB, null, null, uiA, uiA));
+            Assert.True(SummonMath.NeedsImmediateRefresh(null, null, staffA, staffB, uiA, uiA));
+            Assert.True(SummonMath.NeedsImmediateRefresh(staffA, staffA, null, null, uiA, uiB));
+        }
     }
 }

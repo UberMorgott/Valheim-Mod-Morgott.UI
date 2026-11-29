@@ -40,6 +40,7 @@ namespace Morgott.UI.PlayerHud
         public const int MaxStacks = 45;
 
         private static readonly int SlotsKey = "mt_sum_ui".GetStableHashCode();
+        private static readonly int SlotKey = "mt_sum_slot".GetStableHashCode();
         private static readonly int GenKey = "mt_sum_gen".GetStableHashCode();
         private static readonly int EsKey = "mt_sum_es".GetStableHashCode();
         private static readonly int EsMaxKey = "mt_sum_esmax".GetStableHashCode();
@@ -70,6 +71,8 @@ namespace Morgott.UI.PlayerHud
         private string _last;
         private int _hover = -1;
         private bool _armed;
+        private ItemDrop.ItemData _lastLeft, _lastRight;
+        private byte[] _lastUiBytes;
         private readonly Vector3[] _corners = new Vector3[4];
 
         public static SummonFrames Instance { get; private set; }
@@ -111,12 +114,24 @@ namespace Morgott.UI.PlayerHud
             var canvas = GetComponentInParent<Canvas>();
             if (canvas) _art.SyncPpu(canvas.rootCanvas.referencePixelsPerUnit);
             var mapOpen = Minimap.instance && Minimap.instance.m_mode == Minimap.MapMode.Large;
-            _armed = HoldsSummoner(Player.m_localPlayer);
+            var player = Player.m_localPlayer;
+            _armed = HoldsSummoner(player);
             var show = _armed && !mapOpen;
             if (_grid.gameObject.activeSelf != show)
             {
                 _grid.gameObject.SetActive(show);
                 if (show) _timer = 0f; // tiles built / filled this frame
+            }
+            var curLeft = player ? player.LeftItem : null;
+            var curRight = player ? player.RightItem : null;
+            var curUi = player && player.m_nview && player.m_nview.IsValid() ? player.m_nview.GetZDO()?.GetByteArray(SlotsKey) : null;
+            if (SummonMath.NeedsImmediateRefresh(_lastLeft, curLeft, _lastRight, curRight, _lastUiBytes, curUi))
+            {
+                if (!ReferenceEquals(_lastLeft, curLeft) || !ReferenceEquals(_lastRight, curRight)) _deathTotals.Clear();
+                _lastLeft = curLeft;
+                _lastRight = curRight;
+                _lastUiBytes = curUi;
+                _timer = 0f; // immediate refresh on active staff swap A -> B or slot packet change even when HUD is already visible
             }
             _timer -= Time.unscaledDeltaTime;
             if (_timer <= 0f)
@@ -298,8 +313,9 @@ namespace Morgott.UI.PlayerHud
             foreach (var c in Character.GetAllCharacters())
             {
                 if (!c || c.IsPlayer() || c.IsDead() || !c.m_nview || c.m_nview.GetZDO() == null || !IsSummonOf(c, player, id, playerName)) continue;
-                if (c.m_nview.GetZDO().GetLong(PetOwnerKey) != 0L) continue;
-                var u = new PartyUnit { Id = c.GetInstanceID(), Prefab = c.m_nview.GetZDO().GetPrefab(), State = SummonState.Alive };
+                var zdo = c.m_nview.GetZDO();
+                if (zdo.GetLong(PetOwnerKey) != 0L || zdo.GetInt(SlotKey) > 0) continue;
+                var u = new PartyUnit { Id = c.GetInstanceID(), Prefab = zdo.GetPrefab(), State = SummonState.Alive };
                 Live(c, ref u);
                 _units.Add(u);
             }
