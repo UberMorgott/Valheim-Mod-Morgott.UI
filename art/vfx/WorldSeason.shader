@@ -41,6 +41,7 @@ Shader "Morgott/WorldSeason"
             UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);
             sampler2D _CameraGBufferTexture2;
             sampler2D _MorgottShelterTex;
+            float4 _MorgottShelterTex_TexelSize;
 
             float _MorgottWorldSnowActive;
             float _MorgottSeasonSnow;
@@ -158,6 +159,14 @@ Shader "Morgott/WorldSeason"
                 return wn.y >= 0.0 ? lerp(eq, sky, saturate(wn.y)) : lerp(eq, gnd, saturate(-wn.y));
             }
 
+            float EvalShelterCov(float3 t, float worldY)
+            {
+                float roofY = _MorgottShelterRect.w + t.g;
+                return (t.r > 0.001 && t.g > -500.0)
+                    ? saturate(t.r) * (1.0 - smoothstep(roofY - 0.35, roofY - 0.05, worldY))
+                    : 0.0;
+            }
+
             void frag(
                 v2f i,
                 out half4 gb0 : SV_Target0,
@@ -179,6 +188,9 @@ Shader "Morgott/WorldSeason"
                 viewPos.xyz /= viewPos.w;
                 // unity_CameraInvProjection outputs RH view space (-Z forward); unity_CameraToWorld expects LH (+Z forward).
                 float3 worldPos = mul(unity_CameraToWorld, float4(viewPos.x, viewPos.y, -viewPos.z, 1.0)).xyz;
+                float3 dx = ddx(worldPos);
+                float3 dy = ddy(worldPos);
+                float pixFootprint = max(length(dx), length(dy));
 
                 if (worldPos.y > 3000.0 || worldPos.y < _MorgottWaterLevel + 0.06) discard;
 
@@ -188,29 +200,54 @@ Shader "Morgott/WorldSeason"
 
                 float3 wn = SafeNormalize(tex2Dlod(_CameraGBufferTexture2, float4(uv, 0.0, 0.0)).xyz * 2.0 - 1.0, float3(0.0, 1.0, 0.0));
 
-                float2 suv = (worldPos.xz - _MorgottShelterRect.xy) * _MorgottShelterRect.z;
-                float2 sEdge = min(suv, 1.0 - suv);
+                float2 sUv = (worldPos.xz - _MorgottShelterRect.xy) * _MorgottShelterRect.z;
+                float2 sEdge = min(sUv, 1.0 - sUv);
                 float sFade = (_MorgottShelterRect.z > 0.0) ? smoothstep(0.0, 0.03, min(sEdge.x, sEdge.y)) : 0.0;
-                float3 sh = (sFade > 0.0) ? tex2Dlod(_MorgottShelterTex, float4(saturate(suv), 0.0, 0.0)).rgb : float3(0.0, -1000.0, 0.0);
-                sh.b *= sFade;
-                float roofWorldY = _MorgottShelterRect.w + sh.g;
-                float underRoofOrFire = (sh.r > 0.20 && worldPos.y < roofWorldY - 0.20) ? smoothstep(0.20, 0.72, sh.r) * sFade : 0.0;
+                float underRoofOrFire = 0.0;
+                float leafMaskTex = 0.0;
+                if (sFade > 0.0 && _MorgottShelterTex_TexelSize.x > 0.0)
+                {
+                    // Sample exact texel centres so FilterMode.Bilinear never blends -1000.0 sentinel roof heights across edges.
+                    float2 texel = _MorgottShelterTex_TexelSize.xy;
+                    float2 halfTexel = 0.5 * texel;
+                    float2 tc = saturate(sUv) * _MorgottShelterTex_TexelSize.zw - 0.5;
+                    float2 f = frac(tc);
+                    float2 baseUv = (floor(tc) + 0.5) * texel;
+                    float2 uv00 = clamp(baseUv, halfTexel, 1.0 - halfTexel);
+                    float2 uv10 = clamp(baseUv + float2(texel.x, 0.0), halfTexel, 1.0 - halfTexel);
+                    float2 uv01 = clamp(baseUv + float2(0.0, texel.y), halfTexel, 1.0 - halfTexel);
+                    float2 uv11 = clamp(baseUv + texel, halfTexel, 1.0 - halfTexel);
+
+                    float3 t00 = tex2Dlod(_MorgottShelterTex, float4(uv00, 0.0, 0.0)).rgb;
+                    float3 t10 = tex2Dlod(_MorgottShelterTex, float4(uv10, 0.0, 0.0)).rgb;
+                    float3 t01 = tex2Dlod(_MorgottShelterTex, float4(uv01, 0.0, 0.0)).rgb;
+                    float3 t11 = tex2Dlod(_MorgottShelterTex, float4(uv11, 0.0, 0.0)).rgb;
+
+                    float covBlend = lerp(
+                        lerp(EvalShelterCov(t00, worldPos.y), EvalShelterCov(t10, worldPos.y), f.x),
+                        lerp(EvalShelterCov(t01, worldPos.y), EvalShelterCov(t11, worldPos.y), f.x),
+                        f.y);
+                    underRoofOrFire = covBlend * sFade;
+                    leafMaskTex = lerp(lerp(t00.b, t10.b, f.x), lerp(t01.b, t11.b, f.x), f.y) * sFade;
+                }
 
                 float3 leafColor = float3(0.35, 0.14, 0.02);
                 float leafAlpha = 0.0;
-                if (_MorgottSeasonLeafLitter > 0.02 && sh.b > 0.04)
+                if (_MorgottSeasonLeafLitter > 0.02 && leafMaskTex > 0.04)
                 {
                     float leafMask = 0.0;
                     LeafLayer(worldPos.xz, 4.8, 17.3, leafColor, leafMask);
                     LeafLayer(worldPos.xz, 7.5, 53.9, leafColor, leafMask);
-                    leafAlpha = leafMask * sh.b * _MorgottSeasonLeafLitter * (1.0 - underRoofOrFire) * smoothstep(0.70, 0.88, wn.y) * distFade * 0.88;
+                    leafAlpha = leafMask * leafMaskTex * _MorgottSeasonLeafLitter * (1.0 - underRoofOrFire) * smoothstep(0.70, 0.88, wn.y) * distFade * 0.88;
                 }
 
                 float3 snowColor = float3(0.78, 0.82, 0.88);
                 float snowAlpha = 0.0;
                 if (_MorgottSeasonSnow > 0.08)
                 {
-                    float rawN = ValueNoise3(worldPos * 2.6) * 0.65 + ValueNoise3(worldPos * 9.0) * 0.35;
+                    float hiFade = 1.0 - smoothstep(0.03, 0.14, pixFootprint);
+                    float hiN = lerp(0.5, ValueNoise3(worldPos * 9.0), hiFade);
+                    float rawN = ValueNoise3(worldPos * 2.6) * 0.65 + hiN * 0.35;
                     float n = saturate((rawN - 0.22) / 0.56);
                     float snowAmt = smoothstep(0.08, 0.95, _MorgottSeasonSnow);
                     float minUp = lerp(0.78, 0.40, pow(snowAmt, 0.7));
@@ -220,7 +257,7 @@ Shader "Morgott/WorldSeason"
                 }
 
                 float outAlpha = snowAlpha + leafAlpha * (1.0 - snowAlpha);
-                if (outAlpha < 0.008) discard;
+                if (outAlpha <= 0.0005) discard;
 
                 float3 outAlbedo = lerp(leafColor, snowColor, snowAlpha / max(outAlpha, 1e-4));
                 float3 emCol = outAlbedo * EvalTrilightAmbient(wn) * 0.90;

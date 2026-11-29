@@ -207,7 +207,7 @@ Shader "Morgott/CreatureSnow"
         }
 
         // Real 3D puffed snow cap on upward surfaces, smoothly tucked inside the mesh on sides/underside
-        // so surface snow transitions seamlessly into a volumetric silhouette without any frag clip() seams.
+        // while clipping the coplanar disp ~ 0 band so Offset -1, -1 never Z-fights or pulls tucked pixels forward.
         // Driven by global floats (_MorgottCapHeight, _MorgottCapWorldNoise) for both 2.2 cm character caps
         // and world-continuous roof snow blankets up to 18 cm across adjacent roof blocks.
         Pass
@@ -217,7 +217,7 @@ Shader "Morgott/CreatureSnow"
             Cull Back
             ZWrite On
             ZTest LEqual
-            Offset 0, 0
+            Offset -1, -1
             Stencil
             {
                 Ref 192
@@ -257,6 +257,7 @@ Shader "Morgott/CreatureSnow"
                 float3 wn       : TEXCOORD0;
                 float2 uv       : TEXCOORD1;
                 float3 localPos : TEXCOORD2;
+                float  disp     : TEXCOORD3;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -364,6 +365,7 @@ Shader "Morgott/CreatureSnow"
                     o.wn = float3(0.0, 1.0, 0.0);
                     o.uv = float2(0.0, 0.0);
                     o.localPos = float3(0.0, 0.0, 0.0);
+                    o.disp = -1.0;
                     return o;
                 }
 
@@ -388,6 +390,7 @@ Shader "Morgott/CreatureSnow"
                 o.wn = wn;
                 o.uv = v.texcoord.xy;
                 o.localPos = worldMode ? wp : localPos;
+                o.disp = disp;
                 return o;
             }
 
@@ -407,8 +410,9 @@ Shader "Morgott/CreatureSnow"
                 out half4 em  : SV_Target3)
             {
                 UNITY_SETUP_INSTANCE_ID(i);
-                float3 wn = SafeNormalize(i.wn, float3(0.0, 1.0, 0.0));
                 bool worldMode = _MorgottCapWorldNoise > 0.5;
+                clip(i.disp - (worldMode ? 0.002 : 0.001));
+                float3 wn = SafeNormalize(i.wn, float3(0.0, 1.0, 0.0));
 
                 float rawUvN = ValueNoise2(i.uv * 18.0) * 0.68 + ValueNoise2(i.uv * 6.0) * 0.32;
                 float nUV = saturate((rawUvN - 0.18) / 0.64);

@@ -53,7 +53,11 @@ namespace Morgott.UI.Api
                 GemLook.PoisonBurst => Tinted(AdditiveParticle(), new Color(0.45f, 0.75f, 0.15f, 0.7f)),
                 _ => null,
             };
-            if (m) m.name = "MT_Gem" + look;
+            if (m)
+            {
+                m.name = "MT_Gem" + look;
+                if (look == GemLook.FreezeShell) m.renderQueue = 3000;
+            }
             return _gem[look] = m; // null cached too: Load() is one attempt, a missing asset stays missing
         }
 
@@ -68,7 +72,7 @@ namespace Morgott.UI.Api
             m.SetFloat("_RimGlow", rim);
             m.SetFloat("_Surface", surface);
             m.SetColor("_SurfaceColor", surfaceColor);
-            m.SetFloat("_Flash", 0f);
+            m.SetFloat("_Flash", 1f);
             return m;
         }
 
