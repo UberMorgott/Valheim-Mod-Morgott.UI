@@ -18,6 +18,23 @@ namespace Morgott.UI.ItemBrowser
             return hi == 0 ? 0 : Math.Max(1, Math.Min(amount, hi));
         }
 
+        /// <summary>Typed take amount: digits only, saturated at Max on overflow; empty / junk falls back to clamped <paramref name="fallback"/>.</summary>
+        public static int ParseAmount(string s, int fallback, int stock, int room)
+        {
+            var hi = Max(stock, room);
+            if (hi == 0) return 0;
+            if (string.IsNullOrWhiteSpace(s)) return Clamp(fallback, stock, room);
+            s = s.Trim();
+            long n = 0;
+            for (var i = 0; i < s.Length; i++)
+            {
+                var c = s[i];
+                if (c < '0' || c > '9') return Clamp(fallback, stock, room);
+                if (n < hi) n = n * 10 + (c - '0');
+            }
+            return Clamp(n > hi ? hi : (int)n, stock, room);
+        }
+
         /// <summary>Units a grid RMB takes (ITEMS tab scheme): RMB 1, Shift+RMB a full stack, Ctrl+RMB all; capped by
         /// stock and inventory room (partial take when the inventory fills), 0 = nothing fits.</summary>
         public static int ClickAmount(bool stack, bool all, int maxStack, int stock, int room) =>

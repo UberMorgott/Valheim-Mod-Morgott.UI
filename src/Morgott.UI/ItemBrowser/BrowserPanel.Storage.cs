@@ -4,6 +4,7 @@ using System.Linq;
 using Morgott.Core;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace Morgott.UI.ItemBrowser
@@ -17,7 +18,7 @@ namespace Morgott.UI.ItemBrowser
         private const float StoreAllW = 52f, BarH = 104f, BarBtnH = 40f;
 
         private Button _storeTab;
-        private bool _storage, _busy;
+        private bool _storage, _busy, _dropAmount;
         private List<StorageEntry> _stock = new List<StorageEntry>(), _tmp = new List<StorageEntry>();
         private List<StorageEntry> _rows = new List<StorageEntry>(); // grid cells in storage mode, parallel to _results
         private int _chests, _netStations, _amount = -1, _barStack = 1, _barMax;
@@ -27,6 +28,7 @@ namespace Morgott.UI.ItemBrowser
 
         private TMP_Text _netLine, _barName, _barFree, _barKeys, _amountText, _stackLabel, _takeLabel, _allLabel;
         private Image _selHalo, _selRim, _barRule, _barIcon, _amountBack, _takeHalo;
+        private TMP_InputField _amountField;
         private Button _bStack, _bMinus, _bPlus, _bTake, _bAll;
         private TMP_Text _minusLabel, _plusLabel;
 
@@ -40,15 +42,88 @@ namespace Morgott.UI.ItemBrowser
             _barName = Txt(g, "TakeName", "text.body", TextAlignmentOptions.Left);
             _barFree = Txt(g, "FreeSlots", "text.muted", TextAlignmentOptions.Right);
             _barKeys = Txt(g, "TakeKeys", "text.muted", TextAlignmentOptions.Left, FontStyles.Italic);
-            _bStack = Btn(g, "TakeStack", "ib.square", out _stackLabel, () => { _amount = _barStack; _dirty = true; });
-            _bMinus = Btn(g, "TakeMinus", "ib.square", out _minusLabel, () => { _amount--; _dirty = true; });
-            _amountBack = Img(g, "TakeAmount", "ib.square");
-            _amountText = Txt(_amountBack.transform, "Text", "text.body", TextAlignmentOptions.Center);
-            _bPlus = Btn(g, "TakePlus", "ib.square", out _plusLabel, () => { _amount++; _dirty = true; });
+            _bStack = Btn(g, "TakeStack", "ib.square", out _stackLabel, () => { DropAmountFocus(); _amount = _barStack; _dirty = true; });
+            _bMinus = Btn(g, "TakeMinus", "ib.square", out _minusLabel, () => StepAmount(-1));
+            _amountBack = Img(g, "TakeAmount", "ib.square", true);
+            _amountField = BuildAmountField(_amountBack, out _amountText);
+            _bPlus = Btn(g, "TakePlus", "ib.square", out _plusLabel, () => StepAmount(1));
             _takeHalo = Img(g, "TakeHalo", "ib.halo");
-            _bTake = Btn(g, "Take", "ib.square", out _takeLabel, () => Take(_amount), "text.ember");
-            _bAll = Btn(g, "TakeAll", "ib.square", out _allLabel, () => Take(_barMax));
-            foreach (var b in new[] { _bStack, _bMinus, _bPlus, _bTake, _bAll }) b.gameObject.AddComponent<CanvasGroup>();
+            _bTake = Btn(g, "Take", "ib.square", out _takeLabel, TakeFromBar, "text.ember");
+            _bAll = Btn(g, "TakeAll", "ib.square", out _allLabel, () => { DropAmountFocus(); Take(_barMax); });
+            foreach (var c in new Component[] { _bStack, _bMinus, _amountBack, _bPlus, _bTake, _bAll }) c.gameObject.AddComponent<CanvasGroup>();
+        }
+
+        private sealed class AmountInputField : TMP_InputField
+        {
+            public override void LateUpdate()
+            {
+                // TMP's deferred activation re-selects the field even after a forced drop or interactable = false.
+                if (!isFocused && (!IsInteractable() || !EventSystem.current || EventSystem.current.currentSelectedGameObject != gameObject)) return;
+                base.LateUpdate();
+            }
+        }
+
+        private TMP_InputField BuildAmountField(Image back, out TMP_Text text)
+        {
+            // Inactive while adding TMP_InputField so textViewport/textComponent exist before TMP's first OnEnable creates the caret.
+            back.gameObject.SetActive(false);
+            var area = new GameObject("Text Area", typeof(RectTransform), typeof(RectMask2D)).GetComponent<RectTransform>();
+            area.SetParent(back.rectTransform, false);
+            area.anchorMin = new Vector2(0.08f, 0.08f);
+            area.anchorMax = new Vector2(0.92f, 0.92f);
+            area.offsetMin = area.offsetMax = Vector2.zero;
+            text = Txt(area, "Text", "text.body", TextAlignmentOptions.Center);
+            text.overflowMode = TextOverflowModes.Overflow;
+            var trt = text.rectTransform;
+            trt.anchorMin = Vector2.zero;
+            trt.anchorMax = Vector2.one;
+            trt.offsetMin = trt.offsetMax = Vector2.zero;
+            var f = back.gameObject.AddComponent<AmountInputField>();
+            f.textViewport = area;
+            f.textComponent = text;
+            f.targetGraphic = back;
+            f.transition = Selectable.Transition.None;
+            f.navigation = new Navigation { mode = Navigation.Mode.None };
+            f.contentType = TMP_InputField.ContentType.Custom;
+            f.characterValidation = TMP_InputField.CharacterValidation.Digit;
+            f.characterLimit = 0;
+            f.onFocusSelectAll = true;
+            f.onSelect.AddListener(_ => _dirty = true);
+            f.onValueChanged.AddListener(_ => _dirty = true);
+            f.onEndEdit.AddListener(CommitAmount);
+            return f;
+        }
+
+        private void CommitAmount(string s)
+        {
+            if (_dropAmount) return;
+            _amount = StorageMath.ParseAmount(s, _amount, _barMax, _barMax);
+            _dirty = true;
+        }
+
+        private void DropAmountFocus()
+        {
+            if (!_amountField) return;
+            var selected = EventSystem.current && EventSystem.current.currentSelectedGameObject == _amountField.gameObject;
+            if (!_amountField.isFocused && !selected) return;
+            _dropAmount = true;
+            try { if (_amountField.isFocused) _amountField.DeactivateInputField(); }
+            finally { _dropAmount = false; }
+            if (EventSystem.current && EventSystem.current.currentSelectedGameObject == _amountField.gameObject)
+                EventSystem.current.SetSelectedGameObject(null);
+        }
+
+        private void StepAmount(int delta)
+        {
+            if (_amountField && _amountField.isFocused) { CommitAmount(_amountField.text); DropAmountFocus(); }
+            _amount = StorageMath.Clamp(_amount + delta, _barMax, _barMax);
+            _dirty = true;
+        }
+
+        private void TakeFromBar()
+        {
+            if (_amountField && _amountField.isFocused) { CommitAmount(_amountField.text); DropAmountFocus(); }
+            Take(_amount);
         }
 
         // Every 2 s while the inventory is open (at once on a station change or tab open): stock, tab shown only while the
@@ -58,6 +133,7 @@ namespace Morgott.UI.ItemBrowser
             var station = Player.m_localPlayer ? Player.m_localPlayer.GetCurrentCraftingStation() : null;
             if (Time.unscaledTime < _stockNext && station == _stockStation) return;
             _stockNext = Time.unscaledTime + 2f;
+            if (station != _stockStation) DropAmountFocus();
             _stockStation = station;
             _tmp.Clear();
             var on = station && Services.TryGet<INetworkStorage>(out var net) && net.Stock(station, _tmp, out _chests, out _netStations);
@@ -117,6 +193,7 @@ namespace Morgott.UI.ItemBrowser
 
         private void Select(StorageEntry entry)
         {
+            DropAmountFocus();
             _sel = entry;
             _amount = -1; // a full stack
             _dirty = true;
@@ -208,16 +285,26 @@ namespace Morgott.UI.ItemBrowser
             if (_sel != null && StorageMath.IsSingleItem(_sel.Count))
             {
                 // One item: just "Take" (amount 1), the take button keeps its mockup place.
+                DropAmountFocus();
                 foreach (var c in new Component[] { _bStack, _bMinus, _amountBack, _bPlus, _bAll }) Off(c);
                 return top - 4f;
             }
+            if (!live) DropAmountFocus();
+            if (_amountField.interactable != live) _amountField.interactable = live;
+            var shown = _amountField.isFocused ? StorageMath.ParseAmount(_amountField.text, _amount, stock, room) : _amount;
             StoreBtn(_bStack, _stackLabel, string.Format(L("$ib_store_stack"), _barStack.ToString(CultureInfo.InvariantCulture)), live, 10f, y, 113f);
-            StoreBtn(_bMinus, _minusLabel, "−", live && _amount > 1, 144f, y, 36f);
+            StoreBtn(_bMinus, _minusLabel, "−", live && shown > 1, 144f, y, 36f);
             Put(_amountBack, 191f, y, 85f, BarBtnH);
             PlateFit(_amountBack, 1.6f);
-            Put(_amountText, 191f, y, 85f, BarBtnH);
-            Text(_amountText, _amount.ToString(), 20f);
-            StoreBtn(_bPlus, _plusLabel, "+", live && _amount < _barMax, 288f, y, 36f);
+            SetLive(_amountBack, live);
+            FontSize(_amountText, 20f);
+            if (!_amountField.isFocused)
+            {
+                var s = _amount.ToString(CultureInfo.InvariantCulture);
+                if (_amountField.text != s) _amountField.SetTextWithoutNotify(s);
+                if (_amountText.rectTransform.anchoredPosition != Vector2.zero) _amountText.rectTransform.anchoredPosition = Vector2.zero;
+            }
+            StoreBtn(_bPlus, _plusLabel, "+", live && shown < _barMax, 288f, y, 36f);
             StoreBtn(_bAll, _allLabel, L("$ib_store_all"), live, 466f, y, 81f);
             return top - 4f;
         }
@@ -228,7 +315,12 @@ namespace Morgott.UI.ItemBrowser
             Square(b, false, x, y, w, BarBtnH);
             Put(label, x + 3f, y, w - 6f, BarBtnH);
             Fit(label, text, 20f);
-            var group = b.GetComponent<CanvasGroup>();
+            SetLive(b, live);
+        }
+
+        private static void SetLive(Component c, bool live)
+        {
+            var group = c.GetComponent<CanvasGroup>();
             var alpha = live ? 1f : 0.45f;
             if (!Mathf.Approximately(group.alpha, alpha)) group.alpha = alpha;
             if (group.blocksRaycasts != live) group.blocksRaycasts = live;
@@ -237,6 +329,7 @@ namespace Morgott.UI.ItemBrowser
         // Storage widgets off in the items mode / on the item page.
         private void StoreOff()
         {
+            DropAmountFocus();
             foreach (var c in new Component[] { _netLine, _selHalo, _selRim, _barRule, _barIcon, _barName, _barFree, _barKeys, _bStack, _bMinus, _amountBack, _bPlus, _takeHalo, _bTake, _bAll }) Off(c);
         }
     }

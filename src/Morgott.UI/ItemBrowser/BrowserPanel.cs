@@ -32,7 +32,7 @@ namespace Morgott.UI.ItemBrowser
 
         public static BrowserPanel Instance { get; private set; }
         public static bool Up => Instance && Instance._up;
-        public static bool Typing => Up && Instance._search && Instance._search.isFocused;
+        public static bool Typing => Up && (Instance._search && Instance._search.isFocused || Instance._amountField && Instance._amountField.isFocused);
         public static Transform Root => Instance ? Instance._root : null;
 
         private InventoryGui _gui;
@@ -220,6 +220,7 @@ namespace Morgott.UI.ItemBrowser
             if (_storage != storage)
             {
                 // Each mode starts on its own list: no page, all categories, top row.
+                DropAmountFocus();
                 _storage = storage;
                 _pageId = null;
                 _history.Clear();
@@ -249,6 +250,7 @@ namespace Morgott.UI.ItemBrowser
         {
             if (!_up) return;
             _up = false;
+            DropAmountFocus();
             Block(false);
             _root.gameObject.SetActive(false);
             UITooltip.HideTooltip();
@@ -287,7 +289,7 @@ namespace Morgott.UI.ItemBrowser
 
         private void Update()
         {
-            if (Browser.Hotkey != null && Browser.Hotkey.Value.IsDown() && Player.m_localPlayer && !(Chat.instance && Chat.instance.HasFocus()) && !Console.IsVisible() && !Menu.IsVisible())
+            if (Browser.Hotkey != null && Browser.Hotkey.Value.IsDown() && Player.m_localPlayer && !TextFocused())
             {
                 if (InventoryGui.IsVisible() && _up) _gui.Hide();
                 else
@@ -313,7 +315,7 @@ namespace Morgott.UI.ItemBrowser
             }
             Enforce();
             if (Browser.Devcommands != _resultsDev || Browser.KnownFilter != _resultsKnownOnly) _dirty = true; // devcommands / ShowUnknown (checkbox, ConfigurationManager) toggled: the list changes
-            var typing = _search && _search.isFocused;
+            var typing = Typing;
             Block(typing);
             // Fingerprint (hash over every recipe) once a second, not per frame.
             if (Time.unscaledTime >= _nextCheck)
@@ -758,6 +760,11 @@ namespace Morgott.UI.ItemBrowser
         private void Text(TMP_Text t, string s, float size)
         {
             if (t.text != s) t.text = s;
+            FontSize(t, size);
+        }
+
+        private void FontSize(TMP_Text t, float size)
+        {
             var fs = Mathf.Max(size * _k * _f, Readable.Floor(t)); // mockup size, at least the readable floor
             if (t.enableAutoSizing) t.enableAutoSizing = false; // a pooled text Fit sized before keeps no autosize
             if (Mathf.Abs(t.fontSize - fs) > 0.05f) t.fontSize = fs;

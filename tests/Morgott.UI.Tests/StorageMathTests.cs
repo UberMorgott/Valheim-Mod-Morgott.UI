@@ -9,6 +9,26 @@ namespace Morgott.UI.Tests
     public class StorageMathTests
     {
         [Theory]
+        [InlineData("25", 1, 1240, 700, 25)] // inside
+        [InlineData(" 25 ", 1, 1240, 700, 25)] // trimmed
+        [InlineData("0", 15, 1240, 700, 1)] // zero clamps to 1
+        [InlineData("000", 15, 1240, 700, 1)] // leading zeros
+        [InlineData("900", 1, 1240, 700, 700)] // past room
+        [InlineData("900", 1, 31, 700, 31)] // past stock
+        [InlineData("9999999999999999999999", 1, 1240, 700, 700)] // overflow saturates to max
+        [InlineData("", 15, 1240, 700, 15)] // empty keeps fallback
+        [InlineData("   ", 15, 31, 700, 15)] // whitespace keeps fallback
+        [InlineData(null, 50, 31, 700, 31)] // null clamps fallback
+        [InlineData("-5", 15, 1240, 700, 15)] // negative rejected -> fallback
+        [InlineData("12a", 15, 1240, 700, 15)] // junk rejected -> fallback
+        [InlineData("9999999999999a", 15, 1240, 700, 15)] // overflow + junk still rejected
+        [InlineData("25", 15, 0, 700, 0)] // nothing in stock
+        [InlineData("25", 15, 31, 0, 0)] // inventory full
+        [InlineData("", 15, 31, 0, 0)] // empty when full
+        public void ParseAmountValidatesClampsAndSaturates(string s, int fallback, int stock, int room, int want) =>
+            Assert.Equal(want, StorageMath.ParseAmount(s, fallback, stock, room));
+
+        [Theory]
         [InlineData(25, 1240, 700, 25)] // inside
         [InlineData(50, 30, 700, 30)] // stack button past the stock
         [InlineData(50, 1240, 14, 14)] // stack button past the inventory room
