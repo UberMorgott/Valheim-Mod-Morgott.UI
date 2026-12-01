@@ -413,11 +413,48 @@ namespace Morgott.UI.Screens
             var colon = line.IndexOf(':');
             var label = line.Substring(0, colon);
             var value = Plain(line.Substring(colon + 1).Trim());
-            // "+5% ($item_total:+10%)" (ItemDrop.cs eitr regen, Player.AppendEquipmentModifierTooltips): the equipment
-            // total ran into the label in the narrow column (run 20261108-183456); the row keeps the item's own value.
+            // "+5% ($item_total:+10%)" (ItemDrop.cs eitr regen, Player.AppendEquipmentModifierTooltips) and
+            // "15  ($item_current:100)" (ItemDrop.cs food health/stamina/eitr): the parenthesized total/current suffix
+            // collided with the left label in the narrow column; the row keeps the item's own value.
             var total = value.IndexOf(" ($item_total", StringComparison.Ordinal);
             if (total > 0) value = value.Substring(0, total);
+            var current = value.IndexOf("($item_current", StringComparison.Ordinal);
+            if (current > 0) value = value.Substring(0, current).TrimEnd();
             return "<color=#" + labelColor + ">" + label + "</color>" + RightCell(value, valueColor);
+        }
+
+        // Valuable footer text: "45" for a single item, "45 (225)" when stacked (unit value + stack total).
+        public static string FormatValue(int unitValue, int itemStack, int stackOverride = -1)
+        {
+            if (unitValue <= 0) return null;
+            var stack = stackOverride >= 0 ? stackOverride : itemStack;
+            if (stack <= 1) return unitValue.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return string.Concat(
+                unitValue.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                " (",
+                ((long)unitValue * stack).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ")");
+        }
+
+        // Vanilla ItemData.GetTooltip formats "$item_value: ... ({GetValue()} $item_total)" ignoring stackOverride while
+        // GetWeight uses it. On the vanilla tooltip path (not a sheet), rewrite that total to match stackOverride.
+        public static string PatchVanillaValue(string tooltip, int unitValue, int itemStack, int stackOverride)
+        {
+            if (string.IsNullOrEmpty(tooltip) || unitValue <= 0 || stackOverride < 0 || stackOverride == itemStack || IsSheet(tooltip))
+                return tooltip;
+            var at = tooltip.IndexOf("$item_value:", StringComparison.Ordinal);
+            if (at < 0) return tooltip;
+            var nl = tooltip.IndexOf('\n', at);
+            var lineEnd = nl < 0 ? tooltip.Length : nl;
+            var oldTotal = "(" + ((long)unitValue * itemStack).ToString(System.Globalization.CultureInfo.InvariantCulture) + " $item_total)";
+            var totalAt = tooltip.IndexOf(oldTotal, at, lineEnd - at, StringComparison.Ordinal);
+            if (totalAt < 0) return tooltip;
+            var newTotal = "(" + ((long)unitValue * stackOverride).ToString(System.Globalization.CultureInfo.InvariantCulture) + " $item_total)";
+            return new StringBuilder(tooltip.Length - oldTotal.Length + newTotal.Length)
+                .Append(tooltip, 0, totalAt)
+                .Append(newTotal)
+                .Append(tooltip, totalAt + oldTotal.Length, tooltip.Length - (totalAt + oldTotal.Length))
+                .ToString();
         }
 
         // "$inventory_dmgmod: <mod> VS <type>" (SE_Stats.GetDamageModifiersTooltipString, SE_Stats.cs:702-760): the

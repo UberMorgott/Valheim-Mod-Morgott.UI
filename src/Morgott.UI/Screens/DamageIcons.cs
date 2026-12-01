@@ -84,7 +84,7 @@ namespace Morgott.UI.Screens
         [HarmonyPostfix]
         [HarmonyPriority(Priority.Last)]
         [HarmonyAfter("randyknapp.mods.epicloot")] // its postfix (TooltipPatches, priority 0) finishes the text first
-        private static void GetTooltip_Postfix(ItemDrop.ItemData item, int qualityLevel, bool crafting, bool appending, ref string __result)
+        private static void GetTooltip_Postfix(ItemDrop.ItemData item, int qualityLevel, bool crafting, int stackOverride, bool appending, ref string __result)
         {
             // Every skinned item tooltip states food healing per second, not vanilla's "hp/tick" (Player.UpdateFood, 10 s).
             // The m_appendToolTip food's line is printed inline by the local printConsumable (ItemDrop.cs:1057), no nested call.
@@ -111,7 +111,7 @@ namespace Morgott.UI.Screens
             // item browser, Epic Loot's comparison) in one sectioned layout.
             if (_tips && !crafting && !appending && __result != null)
             {
-                try { __result = TooltipSheetGather.Build(item, qualityLevel, __result); }
+                try { __result = TooltipSheetGather.Build(item, qualityLevel, __result, stackOverride); }
                 catch (System.Exception e) { Plugin.Log.LogWarning($"[Morgott.UI] tooltip sheet for {item?.m_shared?.m_name}: {e.GetType().Name}: {e.Message} (plain text kept)"); }
             }
         }

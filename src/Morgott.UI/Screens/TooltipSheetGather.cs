@@ -64,7 +64,7 @@ namespace Morgott.UI.Screens
         private static Color Hex(string rgba) => ColorUtility.TryParseHtmlString("#" + rgba, out var c) ? c : Color.white;
 
         // The sheet text, or the raw text when it cannot be one (Epic Loot set runes keep their own layout).
-        public static string Build(ItemDrop.ItemData item, int quality, string raw)
+        public static string Build(ItemDrop.ItemData item, int quality, string raw, int stackOverride = -1)
         {
             if (item?.m_shared == null || TooltipSheet.IsSheet(raw)) return raw;
             var el = EpicLootTooltipData.Get(item, quality);
@@ -91,8 +91,8 @@ namespace Morgott.UI.Screens
                 d.Durability = item.m_durability;
                 d.MaxDurability = item.GetMaxDurability(quality);
             }
-            d.Weight = item.GetWeight().ToString("0.0");
-            if (s.m_value > 0) d.Value = item.GetValue().ToString();
+            d.Weight = item.GetWeight(stackOverride).ToString("0.0");
+            if (s.m_value > 0) d.Value = TooltipSheet.FormatValue(s.m_value, item.m_stack, stackOverride);
 
             AccessoryTooltip.Gather(item, quality, d);
             if (el != null) Apply(el, d, ref raw);

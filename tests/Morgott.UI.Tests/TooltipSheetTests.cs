@@ -295,6 +295,61 @@ namespace Morgott.UI.Tests
         }
 
         [Fact]
+        public void FoodRowsStripCurrentSuffixAndKeepFoodColours()
+        {
+            var raw = "$item_raspberries_description\n" +
+                "\n$item_weight: <color=orange>0.1</color>" +
+                "\n$item_food_health: <color=#ff8080ff>15</color>  ($item_current:<color=yellow>84</color>)" +
+                "\n$item_food_stamina: <color=#ffff80ff>15</color>  ($item_current:<color=yellow>100</color>)" +
+                "\n$item_food_eitr: <color=#9090ffff>45</color>  ($item_current:<color=yellow>60</color>)" +
+                "\n$item_food_duration: <color=orange>10m </color>";
+            var d = new TooltipSheet.SheetData { Name = "$item_raspberries", Description = "$item_raspberries_description", Weight = "0.1" };
+            var r = TooltipSheet.Compose(raw, d, S);
+            Assert.Contains(RowOf("$item_food_health", "<color=#ff8080ff>15</color>"), r);
+            Assert.Contains(RowOf("$item_food_stamina", "<color=#ffff80ff>15</color>"), r);
+            Assert.Contains(RowOf("$item_food_eitr", "<color=#9090ffff>45</color>"), r);
+            Assert.DoesNotContain("$item_current", r);
+        }
+
+        [Fact]
+        public void FormatValueShowsUnitAndStackTotalAndRespectsOverride()
+        {
+            Assert.Null(TooltipSheet.FormatValue(0, 5));
+            Assert.Equal("45", TooltipSheet.FormatValue(45, 1));
+            Assert.Equal("45 (225)", TooltipSheet.FormatValue(45, 5));
+            Assert.Equal("45 (450)", TooltipSheet.FormatValue(45, 1, stackOverride: 10));
+            Assert.Equal("45", TooltipSheet.FormatValue(45, 5, stackOverride: 1));
+            var d = new TooltipSheet.SheetData { Name = "$item_diamond", Weight = "1.0", Value = TooltipSheet.FormatValue(45, 5) };
+            var r = TooltipSheet.Compose("$item_value: <color=orange>45 (225 $item_total)</color>", d, S);
+            Assert.Contains("$ui_tip_value 45 (225)", r);
+        }
+
+        [Fact]
+        public void PatchVanillaValueUpdatesTotalForStackOverrideWithoutTouchingSheets()
+        {
+            const string vanilla =
+                "$item_ruby_description\n" +
+                "\n$item_value: <color=orange>20 (100 $item_total)</color>" +
+                "\n$item_weight: <color=orange>0.1 (15.0 $item_total)</color>";
+
+            // Storage hover: 1 chest stack of 5 (100), combined network stock of 150 (3000).
+            var patched = TooltipSheet.PatchVanillaValue(vanilla, unitValue: 20, itemStack: 5, stackOverride: 150);
+            Assert.Contains("$item_value: <color=orange>20 (3000 $item_total)</color>", patched);
+            Assert.Contains("$item_weight: <color=orange>0.1 (15.0 $item_total)</color>", patched);
+
+            // Preserves non-default color tags and leaves no-op / sheet / unstackable inputs unchanged.
+            const string tinted = "$item_value: <color=#add8e6ff>10 (50 $item_total)</color>";
+            Assert.Equal("$item_value: <color=#add8e6ff>10 (250 $item_total)</color>",
+                TooltipSheet.PatchVanillaValue(tinted, unitValue: 10, itemStack: 5, stackOverride: 25));
+            Assert.Equal(vanilla, TooltipSheet.PatchVanillaValue(vanilla, unitValue: 20, itemStack: 5, stackOverride: -1));
+            Assert.Equal(vanilla, TooltipSheet.PatchVanillaValue(vanilla, unitValue: 20, itemStack: 5, stackOverride: 5));
+            Assert.Equal(vanilla, TooltipSheet.PatchVanillaValue(vanilla, unitValue: 0, itemStack: 5, stackOverride: 150));
+
+            var sheet = TooltipSheet.Marker + "\n$item_value: <color=orange>20 (100 $item_total)</color>";
+            Assert.Equal(sheet, TooltipSheet.PatchVanillaValue(sheet, unitValue: 20, itemStack: 5, stackOverride: 150));
+        }
+
+        [Fact]
         public void TokenRules()
         {
             Assert.Equal("item_twohanded", TooltipSheet.Token("$item_twohanded"));

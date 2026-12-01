@@ -8,6 +8,7 @@ namespace Morgott.UI.StationQueue
     internal enum StationFoodFilter { All = 0, Health = 1, Stamina = 2, Eitr = 3 }
     internal enum StationFoodSort { Default = 0, Health = 1, Stamina = 2, Eitr = 3, Qty = 4 }
     internal enum StationFoodKind { None = 0, Health = 1, Stamina = 2, Eitr = 3, Balanced = 4 }
+    internal enum StationQueueKeyAction { None = 0, ClosePicker, CloseEditor, ClearSearch, CloseWindow, PickFirst, SaveEditor, BlurSearch }
 
     internal readonly struct FoodInputInfo
     {
@@ -440,6 +441,49 @@ namespace Morgott.UI.StationQueue
         // Picker search: case-insensitive substring, empty query = all.
         public static bool Matches(string name, string query) =>
             string.IsNullOrEmpty(query) || (name ?? "").IndexOf(query.Trim(), StringComparison.OrdinalIgnoreCase) >= 0;
+
+        // Multi-input search: every whitespace-separated word must match localized display name, prefab name, key, or English name
+        // (so "Boar Meat" / "Game Meat" match RawMeat / "Кабанина" / "Мясо дичи" in Russian locale).
+        public static bool MatchesInput(string displayName, string prefabName, string key, string query) =>
+            MatchesInput(displayName, prefabName, key, null, query);
+
+        public static bool MatchesInput(string displayName, string prefabName, string key, string englishName, string query)
+        {
+            if (string.IsNullOrWhiteSpace(query)) return true;
+            var words = query.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            for (var i = 0; i < words.Length; i++)
+            {
+                var w = words[i];
+                if (!ContainsIgnoreCase(displayName, w) && !ContainsIgnoreCase(prefabName, w) &&
+                    !ContainsIgnoreCase(key, w) && !ContainsIgnoreCase(englishName, w))
+                    return false;
+            }
+            return true;
+        }
+
+        // Field counts as focused on this frame if focused now, still focused at last frame end (before EventSystem
+        // processed Esc/Enter), or blurred during this frame.
+        public static bool WasFocusedThisFrame(bool focusedNow, bool wasFocusedLastFrame, int blurFrame, int currentFrame) =>
+            focusedNow || wasFocusedLastFrame || (blurFrame >= 0 && blurFrame == currentFrame);
+
+        public static StationQueueKeyAction EscapeAction(bool pickerOpen, bool editing, bool searchFocusedThisFrame, bool searchHasText)
+        {
+            if (pickerOpen) return StationQueueKeyAction.ClosePicker;
+            if (editing) return StationQueueKeyAction.CloseEditor;
+            if (searchFocusedThisFrame || searchHasText) return StationQueueKeyAction.ClearSearch;
+            return StationQueueKeyAction.CloseWindow;
+        }
+
+        public static StationQueueKeyAction EnterAction(bool pickerOpen, bool editing, bool searchFocusedThisFrame)
+        {
+            if (pickerOpen) return StationQueueKeyAction.PickFirst;
+            if (editing) return StationQueueKeyAction.SaveEditor;
+            if (searchFocusedThisFrame) return StationQueueKeyAction.BlurSearch;
+            return StationQueueKeyAction.None;
+        }
+
+        private static bool ContainsIgnoreCase(string value, string query) =>
+            !string.IsNullOrEmpty(value) && value.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
 
         // Food classification & filtering (matches StageRules.FoodFocus: eitr dominant -> Eitr, hp/stam within 20 % -> Balanced).
         public static bool IsFood(float health, float stamina, float eitr) => health > 0f || stamina > 0f || eitr > 0f;

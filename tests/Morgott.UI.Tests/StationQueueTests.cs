@@ -424,6 +424,58 @@ namespace Morgott.UI.Tests
             Assert.True(StationQueueMath.Matches("Уголь", "уго"));
             Assert.True(StationQueueMath.Matches("Уголь", ""));
             Assert.False(StationQueueMath.Matches("Смола", "уго"));
+
+            // Multi-input search: Russian + English, case-insensitive, localized display / prefab / internal key, empty/whitespace.
+            Assert.True(StationQueueMath.MatchesInput("Колбаски", "Sausages", "Recipe_Sausages", ""));
+            Assert.True(StationQueueMath.MatchesInput("Колбаски", "Sausages", "Recipe_Sausages", "   "));
+            Assert.True(StationQueueMath.MatchesInput("Колбаски", "Sausages", "Recipe_Sausages", "КОЛБ"));
+            Assert.True(StationQueueMath.MatchesInput("Колбаски", "Sausages", "Recipe_Sausages", "sausage"));
+            Assert.True(StationQueueMath.MatchesInput("Семена моркови", "SeedCarrot", "SeedCarrot", "МОРК"));
+            Assert.True(StationQueueMath.MatchesInput("Семена моркови", "SeedCarrot", "SeedCarrot", "carrot"));
+            Assert.True(StationQueueMath.MatchesInput("Семена моркови", "SeedCarrot", "SeedCarrot", "carrot seed"));
+            Assert.True(StationQueueMath.MatchesInput("Медная руда", "CopperOre", "CopperOre", "COPPER"));
+            Assert.True(StationQueueMath.MatchesInput("Медная руда", "CopperOre", "CopperOre", "Copper ore"));
+            Assert.True(StationQueueMath.MatchesInput("Медная руда", "CopperOre", "CopperOre", "  ore   copper  "));
+            Assert.True(StationQueueMath.MatchesInput("Медная руда", "CopperOre", "CopperOre", "руда мед"));
+            Assert.False(StationQueueMath.MatchesInput("Медный слиток", "Copper", "Copper", "Copper ore"));
+            Assert.False(StationQueueMath.MatchesInput("Семена моркови", "SeedCarrot", "SeedCarrot", "желез"));
+            Assert.False(StationQueueMath.MatchesInput(null, null, null, "wood"));
+
+            // English display name matching in Russian locale (vanilla & modded overrides like Morgott.Consumables).
+            Assert.True(StationQueueMath.MatchesInput("Кабанина", "RawMeat", "RawMeat", "Boar meat", "Boar Meat"));
+            Assert.True(StationQueueMath.MatchesInput("Кабанина", "RawMeat", "RawMeat", "Boar meat", "meat boar"));
+            Assert.True(StationQueueMath.MatchesInput("Мясо дичи", "RawMeat", "RawMeat", "Game meat", "Game Meat"));
+            Assert.True(StationQueueMath.MatchesInput("Мясо дичи", "RawMeat", "RawMeat", "Game meat", "game"));
+            Assert.False(StationQueueMath.MatchesInput("Кабанина", "RawMeat", "RawMeat", "Boar meat", "Game Meat"));
+            Assert.False(StationQueueMath.MatchesInput("Мясо дичи", "RawMeat", "RawMeat", "Game meat", "Boar Meat"));
+            Assert.False(StationQueueMath.MatchesInput("Кабанина", "RawMeat", "RawMeat", "Boar meat", "Deer Meat"));
+            Assert.False(StationQueueMath.MatchesInput(null, null, null, null, "wood"));
+        }
+
+        [Fact]
+        public void SameFrameSearchBlurSwallowsEscapeAndBlocksChatOnEnter()
+        {
+            // TMP_InputField cleared isFocused on frame 10 before Update() ran: still counts as focused this frame.
+            var sameFrameFromPrev = StationQueueMath.WasFocusedThisFrame(focusedNow: false, wasFocusedLastFrame: true, blurFrame: 10, currentFrame: 10);
+            Assert.True(sameFrameFromPrev);
+            Assert.Equal(StationQueueKeyAction.ClearSearch, StationQueueMath.EscapeAction(pickerOpen: false, editing: false, searchFocusedThisFrame: sameFrameFromPrev, searchHasText: false));
+            Assert.Equal(StationQueueKeyAction.BlurSearch, StationQueueMath.EnterAction(pickerOpen: false, editing: false, searchFocusedThisFrame: sameFrameFromPrev));
+
+            // Focused and blurred within the very same frame (wasFocusedLastFrame == false, blurFrame == currentFrame).
+            Assert.True(StationQueueMath.WasFocusedThisFrame(focusedNow: false, wasFocusedLastFrame: false, blurFrame: 10, currentFrame: 10));
+
+            // Next frame (11) after LateUpdate cleared wasFocusedLastFrame: Esc closes window, Enter does not block chat.
+            var nextFrame = StationQueueMath.WasFocusedThisFrame(focusedNow: false, wasFocusedLastFrame: false, blurFrame: 10, currentFrame: 11);
+            Assert.False(nextFrame);
+            Assert.Equal(StationQueueKeyAction.CloseWindow, StationQueueMath.EscapeAction(pickerOpen: false, editing: false, searchFocusedThisFrame: nextFrame, searchHasText: false));
+            Assert.Equal(StationQueueKeyAction.ClearSearch, StationQueueMath.EscapeAction(pickerOpen: false, editing: false, searchFocusedThisFrame: nextFrame, searchHasText: true));
+            Assert.Equal(StationQueueKeyAction.None, StationQueueMath.EnterAction(pickerOpen: false, editing: false, searchFocusedThisFrame: nextFrame));
+
+            // Picker / editor priority still wins over search.
+            Assert.Equal(StationQueueKeyAction.ClosePicker, StationQueueMath.EscapeAction(pickerOpen: true, editing: true, searchFocusedThisFrame: true, searchHasText: true));
+            Assert.Equal(StationQueueKeyAction.CloseEditor, StationQueueMath.EscapeAction(pickerOpen: false, editing: true, searchFocusedThisFrame: true, searchHasText: true));
+            Assert.Equal(StationQueueKeyAction.PickFirst, StationQueueMath.EnterAction(pickerOpen: true, editing: true, searchFocusedThisFrame: true));
+            Assert.Equal(StationQueueKeyAction.SaveEditor, StationQueueMath.EnterAction(pickerOpen: false, editing: true, searchFocusedThisFrame: true));
         }
 
         [Fact]

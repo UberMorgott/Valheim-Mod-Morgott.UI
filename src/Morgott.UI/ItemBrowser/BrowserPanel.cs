@@ -139,7 +139,13 @@ namespace Morgott.UI.ItemBrowser
             public void OnPointerEnter(PointerEventData e)
             {
                 if (!Tip || !Panel) return;
-                if (Slot != null && Slot.Store?.Item is ItemDrop.ItemData real) { Tip.Set(real.m_shared.m_name, real.GetTooltip()); return; }
+                if (Slot != null && Slot.Store?.Item is ItemDrop.ItemData real)
+                {
+                    var stack = real.m_shared.m_maxStackSize > 1 ? Slot.Store.Count : -1;
+                    var tip = Screens.TooltipSheet.PatchVanillaValue(real.GetTooltip(stack), real.m_shared.m_value, real.m_stack, stack);
+                    Tip.Set(real.m_shared.m_name, tip);
+                    return;
+                }
                 var id = IsPageIcon ? Panel._pageId : Slot?.Id;
                 var quality = IsPageIcon ? Panel._quality : (Slot != null ? Slot.Quality : 1);
                 var entry = id is string s && Browser.Index != null && Browser.Index.Entries.TryGetValue(s, out var x) ? x : null;

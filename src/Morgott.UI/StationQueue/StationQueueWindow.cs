@@ -27,7 +27,7 @@ namespace Morgott.UI.StationQueue
         public const string RootName = "MorgottStationQueue";
         private const float RefreshEvery = 0.5f;
         private const int InputRows = 5, FoodInputRows = 4, CardRows = 4, PickerRows = 6;
-        private const float NormalRowH = 80f, NormalRowStep = 84f, FoodRowH = 84f, FoodRowStep = 88f;
+        private const float NormalRowH = 74f, NormalRowStep = 78f, FoodRowH = 78f, FoodRowStep = 82f;
 
         private static StationQueueWindow _instance;
         private static int _closedFrame = -1;
@@ -80,6 +80,8 @@ namespace Morgott.UI.StationQueue
         internal static bool EatsEscape() =>
             (IsOpen || _closedFrame == Time.frameCount) && ZInput.GetKeyDown(KeyCode.Escape, false);
 
+        internal static bool IsTyping => IsOpen && _instance && _instance.AnyFieldFocusedThisFrame();
+
         public static void Attach(GameObject host)
         {
             if (!_instance) _instance = host.AddComponent<StationQueueWindow>();
@@ -109,6 +111,10 @@ namespace Morgott.UI.StationQueue
         private readonly List<InputRow> _rows = new List<InputRow>();
         private readonly List<Card> _cards = new List<Card>();
         private RectTransform _rowsRt, _cardsRt, _addHint, _foodBar;
+        private TMP_InputField _inSearch;
+        private Button _inSearchClear;
+        private bool _inputBlocked, _wasAnyFocused, _wasSearchFocused;
+        private int _anyBlurFrame = -1, _searchBlurFrame = -1;
         private DragScroll _rowsDrag, _cardsDrag;
         private StationFoodFilter _foodFilter;
         private StationFoodSort _foodSort;
@@ -437,9 +443,82 @@ namespace Morgott.UI.StationQueue
 
         private void OnDestroy()
         {
+            BlockInput(false);
+            ResetFocusTracking();
             if (_queue != null) _queue.OpenRequested -= Show;
             if (_instance == this) _instance = null;
             if (_root) Destroy(_root.gameObject);
+        }
+
+        private bool AnyFieldFocused() =>
+            (_inSearch && _inSearch.isFocused) || (_pSearch && _pSearch.isFocused) ||
+            (_sCount != null && _sCount.Field.isFocused) || (_sKeepTarget != null && _sKeepTarget.Field.isFocused) ||
+            (_sThreshold != null && _sThreshold.Field.isFocused) || (_eCount != null && _eCount.Field.isFocused) ||
+            (_eKeepTarget != null && _eKeepTarget.Field.isFocused) || (_eThreshold != null && _eThreshold.Field.isFocused);
+
+        private bool SearchFocusedThisFrame() =>
+            _inSearch && StationQueueMath.WasFocusedThisFrame(_inSearch.isFocused, _wasSearchFocused, _searchBlurFrame, Time.frameCount);
+
+        private bool AnyFieldFocusedThisFrame() =>
+            StationQueueMath.WasFocusedThisFrame(AnyFieldFocused(), _wasAnyFocused, _anyBlurFrame, Time.frameCount);
+
+        private void ResetFocusTracking()
+        {
+            _wasAnyFocused = false;
+            _wasSearchFocused = false;
+            _anyBlurFrame = -1;
+            _searchBlurFrame = -1;
+        }
+
+        private void OnAnyFieldBlur(string _) => _anyBlurFrame = Time.frameCount;
+
+        private void OnInputSearchBlur(string _)
+        {
+            _searchBlurFrame = Time.frameCount;
+            _anyBlurFrame = Time.frameCount;
+        }
+
+        private void LateUpdate()
+        {
+            _wasAnyFocused = IsOpen && AnyFieldFocused();
+            _wasSearchFocused = IsOpen && _inSearch && _inSearch.isFocused;
+        }
+
+        // Shared with other mods (as BrowserPanel.Block): toggled on change only.
+        private void BlockInput(bool on)
+        {
+            if (_inputBlocked == on) return;
+            _inputBlocked = on;
+            Jotunn.Managers.GUIManager.BlockInput(on);
+        }
+
+        private void BlurInputSearch()
+        {
+            if (!_inSearch) return;
+            if (_inSearch.isFocused)
+            {
+                _searchBlurFrame = Time.frameCount;
+                _anyBlurFrame = Time.frameCount;
+                _inSearch.DeactivateInputField();
+            }
+            if (EventSystem.current && EventSystem.current.currentSelectedGameObject == _inSearch.gameObject)
+                EventSystem.current.SetSelectedGameObject(null);
+        }
+
+        private void ClearInputSearch(bool refresh)
+        {
+            if (_inSearch && _inSearch.text.Length > 0) _inSearch.SetTextWithoutNotify("");
+            BlurInputSearch();
+            SetActive(_inSearchClear, false);
+            _inScroll = 0;
+            if (refresh && IsOpen) RefreshAll();
+        }
+
+        private void OnInputSearchChanged(string text)
+        {
+            SetActive(_inSearchClear, !string.IsNullOrEmpty(text));
+            _inScroll = 0;
+            if (IsOpen && _multi && _multi.gameObject.activeSelf) RefreshMulti();
         }
 
         private void Update()
@@ -454,7 +533,12 @@ namespace Morgott.UI.StationQueue
                     q.OpenRequested += Show;
                 }
             }
-            if (!IsOpen) return;
+            if (!IsOpen)
+            {
+                BlockInput(false);
+                ResetFocusTracking();
+                return;
+            }
             var p = Player.m_localPlayer;
             var why = !_station ? "station gone" : !p ? "no player" : p.IsDead() ? "player dead" :
                 !StationQueueMath.KeepsOpen(Surface(p, _station), p.m_maxInteractDistance) ? $"out of reach: surface {Surface(p, _station).ToString("0.0", CultureInfo.InvariantCulture)} m > {(p.m_maxInteractDistance + StationQueueMath.ReachMargin).ToString("0.0", CultureInfo.InvariantCulture)} m" :
@@ -464,20 +548,32 @@ namespace Morgott.UI.StationQueue
                 Hide(why);
                 return;
             }
+            var searchFocused = SearchFocusedThisFrame();
+            var typing = AnyFieldFocusedThisFrame();
+            BlockInput(typing);
             if (ZInput.GetKeyDown(KeyCode.Escape, false))
             {
-                if (_picker.gameObject.activeSelf) ClosePicker();
-                else if (_editing) EditorClose();
-                else Hide("Esc");
+                var hasText = _multi && _multi.gameObject.activeSelf && _inSearch && !string.IsNullOrEmpty(_inSearch.text);
+                switch (StationQueueMath.EscapeAction(_picker.gameObject.activeSelf, _editing, searchFocused, hasText))
+                {
+                    case StationQueueKeyAction.ClosePicker: ClosePicker(); break;
+                    case StationQueueKeyAction.CloseEditor: EditorClose(); break;
+                    case StationQueueKeyAction.ClearSearch: ClearInputSearch(refresh: true); break;
+                    case StationQueueKeyAction.CloseWindow: Hide("Esc"); break;
+                }
                 return;
             }
             if (ZInput.GetKeyDown(KeyCode.Return, false) || ZInput.GetKeyDown(KeyCode.KeypadEnter, false))
             {
-                if (_picker.gameObject.activeSelf) PickerChoose(0); // Enter in the search = first match
-                else if (_editing) EditorSave();
+                switch (StationQueueMath.EnterAction(_picker.gameObject.activeSelf, _editing, searchFocused))
+                {
+                    case StationQueueKeyAction.PickFirst: PickerChoose(0); break; // Enter in the search = first match
+                    case StationQueueKeyAction.SaveEditor: EditorSave(); break;
+                    case StationQueueKeyAction.BlurSearch: BlurInputSearch(); break;
+                }
                 return;
             }
-            if (!_editing && _hoverCard >= 0 && ZInput.GetKeyDown(KeyCode.Delete, false))
+            if (!_editing && !typing && _hoverCard >= 0 && ZInput.GetKeyDown(KeyCode.Delete, false))
             {
                 RemoveCard(_hoverCard);
                 return;
@@ -519,6 +615,7 @@ namespace Morgott.UI.StationQueue
             _inScroll = _cardScroll = 0;
             _foodFilter = StationFoodFilter.All;
             _foodSort = StationFoodSort.Default;
+            ClearInputSearch(refresh: false);
             foreach (var r in _rows) r.TipItem = null;
             foreach (var c in _cards) c.TipItem = null;
             _editing = false;
@@ -526,6 +623,7 @@ namespace Morgott.UI.StationQueue
             _dragCard = _hoverCard = -1; // a Hud destroyed mid-drag never ran Hide
             _dragItem = null;
             ClosePicker();
+            ResetFocusTracking();
             _root.gameObject.SetActive(true);
             _nextRead = Time.unscaledTime + RefreshEvery;
             RefreshAll();
@@ -539,6 +637,8 @@ namespace Morgott.UI.StationQueue
                 Plugin.Log.LogInfo($"[StationQueue] window closed: {why}");
             }
             HideOwnTooltip();
+            ClearInputSearch(refresh: false);
+            BlockInput(false);
             if (_root && _root.gameObject.activeSelf) _closedFrame = Time.frameCount;
             _station = null;
             _editing = false;
@@ -549,6 +649,7 @@ namespace Morgott.UI.StationQueue
             ClosePicker();
             if (_ghost) _ghost.gameObject.SetActive(false);
             if (_root) _root.gameObject.SetActive(false);
+            ResetFocusTracking();
             LastScreen = "";
         }
 
@@ -589,6 +690,7 @@ namespace Morgott.UI.StationQueue
         }
 
         private static string Name(ItemDrop d) => d ? Words.Get(d.m_itemData.m_shared.m_name) : "";
+        private static string EnglishName(ItemDrop d) => d && d.m_itemData?.m_shared != null ? Words.GetEnglish(d.m_itemData.m_shared.m_name) : null;
         private string Name(string prefab) => Item(prefab) is ItemDrop d ? Name(d) : prefab ?? "";
         private static Sprite Icon(ItemDrop d) => d ? d.m_itemData.GetIcon() : null;
         private int Net(string prefab) => prefab != null && _state.Network.TryGetValue(prefab, out var n) ? n : 0;
@@ -697,7 +799,11 @@ namespace Morgott.UI.StationQueue
             var visibleRows = _foodBarOn ? FoodInputRows : InputRows;
             var rowH = _foodBarOn ? FoodRowH : NormalRowH;
             var rowStep = _foodBarOn ? FoodRowStep : NormalRowStep;
-            Put(_rowsRt, 28f, _foodBarOn ? 222f : 158f, 400f, visibleRows * rowStep);
+            Put(_rowsRt, 28f, _foodBarOn ? 256f : 192f, 400f, visibleRows * rowStep);
+
+            var query = _inSearch ? _inSearch.text : "";
+            var hasQuery = !string.IsNullOrWhiteSpace(query);
+            SetActive(_inSearchClear, !string.IsNullOrEmpty(query));
 
             List<int> order;
             if (_foodBarOn)
@@ -705,8 +811,10 @@ namespace Morgott.UI.StationQueue
                 var infos = new List<FoodInputInfo>(known.Count);
                 for (var i = 0; i < known.Count; i++)
                 {
+                    var displayName = Name(displays[i]);
+                    if (hasQuery && !StationQueueMath.MatchesInput(displayName, displays[i] ? displays[i].name : null, known[i].Key, EnglishName(displays[i]), query)) continue;
                     var fs = foods[i] ? foods[i].m_itemData.m_shared : null;
-                    infos.Add(new FoodInputInfo(i, Name(displays[i]), known[i].Network, fs != null,
+                    infos.Add(new FoodInputInfo(i, displayName, known[i].Network, fs != null,
                         fs?.m_food ?? 0f, fs?.m_foodStamina ?? 0f, fs?.m_foodEitr ?? 0f));
                 }
                 order = StationQueueMath.FilterAndSortInputs(infos, _foodFilter, _foodSort);
@@ -714,7 +822,11 @@ namespace Morgott.UI.StationQueue
             else
             {
                 order = new List<int>(known.Count);
-                for (var i = 0; i < known.Count; i++) order.Add(i);
+                for (var i = 0; i < known.Count; i++)
+                {
+                    if (!hasQuery || StationQueueMath.MatchesInput(Name(displays[i]), displays[i] ? displays[i].name : null, known[i].Key, EnglishName(displays[i]), query))
+                        order.Add(i);
+                }
             }
 
             _inScroll = Mathf.Clamp(_inScroll, 0, Mathf.Max(0, order.Count - visibleRows));
@@ -756,8 +868,8 @@ namespace Morgott.UI.StationQueue
                 row.Name.richText = hasIng || hasFood;
                 if (hasFood && hasIng)
                 {
-                    row.Name.fontSize = 17f;
-                    row.Name.text = title + "\n<size=13.5>" + foodLine + "</size>\n<size=13>" + FormatIngredients(input.Ingredients, subHex, missingHex) + "</size>";
+                    row.Name.fontSize = 16.5f;
+                    row.Name.text = title + "\n<size=13>" + foodLine + "</size>\n<size=12.5>" + FormatIngredients(input.Ingredients, subHex, missingHex) + "</size>";
                 }
                 else if (hasFood)
                 {
@@ -1008,6 +1120,7 @@ namespace Morgott.UI.StationQueue
         private void EditorOpen(int index, string newItem)
         {
             if (StationQueueMath.IsSingle(_state.Inputs.Count, _state.MultiOnly, _state.Entries.Count)) return;
+            BlurInputSearch();
             ClosePicker();
             if (index >= 0 && index < _state.Entries.Count)
             {
@@ -1170,6 +1283,8 @@ namespace Morgott.UI.StationQueue
             _pRows.Clear();
             _headers.Clear();
             _serif.Clear();
+            _inSearch = null;
+            _inSearchClear = null;
             _root = NewRect(RootName, host);
             Plugin.Log.LogInfo($"[StationQueue] window built under {Path(host)} (layer {host.gameObject.layer.ToString(CultureInfo.InvariantCulture)})");
             _root.SetAsLastSibling();
@@ -1251,10 +1366,27 @@ namespace Morgott.UI.StationQueue
             Put(Rule(_multi, "TopRule", Dim), 28f, 108f, W0 - 56f, 1f);
 
             // inputs column
-            Section(_multi, "InputsLabel", W("inputs"), 28f, 116f);
+            Section(_multi, "InputsLabel", W("inputs"), 28f, 114f);
+            _inSearch = InputBox(_multi, "InputSearch", "$ui_sq_search");
+            _inSearch.restoreOriginalTextOnEscape = false;
+            Put(_inSearch, 28f, 152f, 400f, 34f);
+            var searchGlyph = Img(_inSearch.transform, "Glyph", "craft.glyph.search");
+            searchGlyph.color = Muted;
+            Put(searchGlyph, 10f, 7f, 20f, 20f);
+            _inSearch.textViewport.offsetMin = new Vector2(36f, 0f);
+            _inSearch.textViewport.offsetMax = new Vector2(-34f, 0f);
+            _inSearch.onValueChanged.AddListener(OnInputSearchChanged);
+            _inSearch.onEndEdit.AddListener(OnInputSearchBlur);
+            _inSearch.onDeselect.AddListener(OnInputSearchBlur);
+            _inSearchClear = Btn(_inSearch.transform, "Clear", "button.icon", out var clearSearchLabel, () => ClearInputSearch(refresh: true));
+            clearSearchLabel.text = "×";
+            clearSearchLabel.fontSize = 18f;
+            Put(_inSearchClear, 368f, 3f, 28f, 28f);
+            _inSearchClear.gameObject.SetActive(false);
+
             BuildFoodBar(_multi);
             _rowsRt = NewRect("Inputs", _multi);
-            Put(_rowsRt, 28f, 158f, 400f, InputRows * NormalRowStep);
+            Put(_rowsRt, 28f, 192f, 400f, InputRows * NormalRowStep);
             WheelOn(_rowsRt, d => { _inScroll -= Math.Sign(d); RefreshAll(); });
             _rowsDrag = _rowsRt.gameObject.AddComponent<DragScroll>();
             _rowsDrag.AllowLeft = false;
@@ -1264,7 +1396,7 @@ namespace Morgott.UI.StationQueue
             _mHidden = Txt(_multi, "UnknownHidden", "text.muted", TextAlignmentOptions.Center, 18f);
             _mHidden.text = W("unknown_hidden");
             _mHidden.color = Muted;
-            Put(_mHidden, 28f, 158f + InputRows * NormalRowStep + 4f, 400f, 26f);
+            Put(_mHidden, 28f, 586f, 400f, 24f);
             Put(Rule(_multi, "SideRule", Dim), 446f, 116f, 1f, 480f);
 
             // queue column
@@ -1317,7 +1449,7 @@ namespace Morgott.UI.StationQueue
         private void BuildFoodBar(Transform parent)
         {
             _foodBar = NewRect("FoodBar", parent);
-            Put(_foodBar, 28f, 154f, 400f, 64f);
+            Put(_foodBar, 28f, 190f, 400f, 62f);
 
             var fLab = Txt(_foodBar, "FilterLabel", "text.muted", TextAlignmentOptions.Left, 13.5f);
             fLab.color = Sub;
@@ -1325,7 +1457,7 @@ namespace Morgott.UI.StationQueue
             fLab.enableAutoSizing = true;
             fLab.fontSizeMin = 11f;
             fLab.fontSizeMax = 13.5f;
-            Put(fLab, 0f, 0f, 56f, 28f);
+            Put(fLab, 0f, 0f, 56f, 26f);
 
             string[] fKeys = { "food_all", "food_hp", "food_stam", "food_eitr" };
             float[] fWidths = { 82f, 83f, 83f, 82f };
@@ -1340,7 +1472,7 @@ namespace Morgott.UI.StationQueue
                 label.fontSizeMax = 14.5f;
                 _foodFilterLabels[i] = label;
                 _foodFilterRims[i] = Rim(b.transform);
-                Put(b, x, 0f, fWidths[i], 28f);
+                Put(b, x, 0f, fWidths[i], 26f);
                 x += fWidths[i] + 4f;
             }
 
@@ -1350,7 +1482,7 @@ namespace Morgott.UI.StationQueue
             sLab.enableAutoSizing = true;
             sLab.fontSizeMin = 11f;
             sLab.fontSizeMax = 13.5f;
-            Put(sLab, 0f, 32f, 56f, 28f);
+            Put(sLab, 0f, 30f, 56f, 26f);
 
             string[] sKeys = { "food_sort_def", "food_hp", "food_stam", "food_eitr", "food_sort_qty" };
             float[] sWidths = { 68f, 54f, 68f, 64f, 72f };
@@ -1365,11 +1497,11 @@ namespace Morgott.UI.StationQueue
                 label.fontSizeMax = 14f;
                 _foodSortLabels[i] = label;
                 _foodSortRims[i] = Rim(b.transform);
-                Put(b, x, 32f, sWidths[i], 28f);
+                Put(b, x, 30f, sWidths[i], 26f);
                 x += sWidths[i] + 4f;
             }
 
-            Put(Rule(_foodBar, "FoodRule", new Color(Dim.r, Dim.g, Dim.b, 0.45f)), 0f, 63f, 400f, 1f);
+            Put(Rule(_foodBar, "FoodRule", new Color(Dim.r, Dim.g, Dim.b, 0.45f)), 0f, 60f, 400f, 1f);
             _foodBar.gameObject.SetActive(false);
         }
 
@@ -1426,7 +1558,7 @@ namespace Morgott.UI.StationQueue
             drag.Move = row.MoveDrag;
             drag.End = row.EndDrag;
             row.Group = row.Rt.gameObject.AddComponent<CanvasGroup>();
-            row.Icon = SlotIcon(row.Rt, 0f, 6f, 68f, out row.Badge);
+            row.Icon = SlotIcon(row.Rt, 0f, 3f, 68f, out row.Badge);
             row.Name = Txt(row.Rt, "Name", "text.body", TextAlignmentOptions.Left, 21f);
             row.Name.textWrappingMode = TextWrappingModes.Normal;
             Put(row.Name, 84f, 0f, 200f, NormalRowH);
@@ -1435,7 +1567,7 @@ namespace Morgott.UI.StationQueue
             var plus = Btn(row.Rt, "Add", "button.icon", out var pl, row.OnAddClick);
             pl.text = "+";
             pl.fontSize = 26f;
-            Put(plus, 354f, 20f, 40f, 40f);
+            Put(plus, 354f, 17f, 40f, 40f);
             row.Rule = Rule(row.Rt, "Rule", new Color(Dim.r, Dim.g, Dim.b, 0.3f));
             Put(row.Rule, 84f, NormalRowH + 1f, 316f, 1f);
             return row;
@@ -2125,7 +2257,7 @@ namespace Morgott.UI.StationQueue
             return b;
         }
 
-        private static TMP_InputField InputBox(Transform parent, string name, string placeholderToken)
+        private TMP_InputField InputBox(Transform parent, string name, string placeholderToken)
         {
             var back = Img(parent, name, "field", true);
             back.preserveAspect = false;
@@ -2149,6 +2281,8 @@ namespace Morgott.UI.StationQueue
             f.targetGraphic = back;
             f.transition = Selectable.Transition.None;
             f.navigation = new Navigation { mode = Navigation.Mode.None };
+            f.onEndEdit.AddListener(OnAnyFieldBlur);
+            f.onDeselect.AddListener(OnAnyFieldBlur);
             return f;
         }
 
@@ -2185,11 +2319,13 @@ namespace Morgott.UI.StationQueue
         }
     }
 
-    // Player input off and cursor free while the window is open (the vanilla gates an open inventory takes: Player /
-    // PlayerController TakeInput, GameCamera.UpdateMouseCapture); Esc closes the window, not the pause menu.
+    // Player input off, cursor free, and camera mouse-wheel zoom blocked while the window is open; Esc closes the window,
+    // not the pause menu, and typing in search/stepper fields suppresses Inventory / Map / Chat hotkeys.
     [HarmonyPatch]
     internal static class StationQueueInputGate
     {
+        private static bool _inCameraUpdate;
+
         [HarmonyPatch(typeof(Player), "TakeInput"), HarmonyPostfix]
         private static void Player_TakeInput(ref bool __result)
         {
@@ -2208,6 +2344,36 @@ namespace Morgott.UI.StationQueue
             if (!StationQueueWindow.IsOpen) return;
             ZCursor.LockState = CursorLockMode.None;
             ZCursor.Show();
+        }
+
+        // GameCamera.UpdateCamera reads ZInput.GetMouseScrollWheel (GameCamera.cs:254) directly; scoping to UpdateCamera
+        // blocks camera zoom while UI scroll handlers and overflowing tooltips still scroll normally.
+        [HarmonyPatch(typeof(GameCamera), "UpdateCamera"), HarmonyPrefix, HarmonyPriority(Priority.First)]
+        private static void UpdateCamera_Prefix() => _inCameraUpdate = true;
+
+        [HarmonyPatch(typeof(GameCamera), "UpdateCamera"), HarmonyFinalizer]
+        private static void UpdateCamera_Finalizer() => _inCameraUpdate = false;
+
+        [HarmonyPatch(typeof(ZInput), nameof(ZInput.GetMouseScrollWheel)), HarmonyPrefix]
+        private static bool GetMouseScrollWheel_Prefix(ref float __result)
+        {
+            if (!_inCameraUpdate || !StationQueueWindow.IsOpen) return true;
+            __result = 0f;
+            return false;
+        }
+
+        [HarmonyPatch(typeof(InventoryGui), nameof(InventoryGui.Update)), HarmonyPrefix]
+        private static void InventoryGui_Update_Prefix()
+        {
+            if (!StationQueueWindow.IsTyping) return;
+            ZInput.ResetButtonStatus("Inventory");
+            ZInput.ResetButtonStatus("Use");
+        }
+
+        [HarmonyPatch(typeof(Minimap), nameof(Minimap.InTextInput)), HarmonyPostfix]
+        private static void Minimap_InTextInput_Postfix(ref bool __result)
+        {
+            if (StationQueueWindow.IsTyping) __result = true;
         }
 
         [HarmonyPatch(typeof(Menu), "Update"), HarmonyPrefix]
