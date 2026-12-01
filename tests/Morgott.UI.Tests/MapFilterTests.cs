@@ -144,6 +144,280 @@ namespace Morgott.UI.Tests
         }
 
         [Fact]
+        public void CacheStoreRoundTripsAndOverridesResetConfigAfterUarOverwrite()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), $"morgott-ui-mapstore-{Guid.NewGuid():N}");
+            var cfgPath = Path.Combine(dir, "morgott.valheim.ui.cfg");
+            var storePath = Path.Combine(dir, "cache", "Morgott.UI", "map-filters.txt");
+            try
+            {
+                Directory.CreateDirectory(dir);
+                var cfg1 = new ConfigFile(cfgPath, true);
+                MapConfig.Bind(cfg1, storePath);
+                // All defaults -> no cache file written yet.
+                Assert.False(File.Exists(storePath));
+
+                // Toggle vanilla filters, layer checkboxes, custom pin filter, Epic Loot and late mod filter.
+                MapConfig.Filters["Fire"].Value = false;
+                MapConfig.Filters["Cave"].Value = false;
+                MapConfig.Filters["Death"].Value = false;
+                MapConfig.Filters["Hildir"].Value = false;
+                MapConfig.BiomeOverlay.Value = false;
+                MapConfig.OthersLayer.Value = true;
+                MapConfig.HiddenCustomPins.Value = "ore,cave";
+                MapConfig.BindEpicLoot();
+                MapConfig.ModFilter(MapConfig.BountiesKey).Value = false;
+                MapConfig.ModFilter("LateAdventureFilter").Value = false;
+                Assert.Equal("Mod_BiomeOverlay", MapConfig.ModFilter("BiomeOverlay").Definition.Key);
+
+                Assert.True(File.Exists(storePath));
+                var rawStore = File.ReadAllText(storePath);
+                Assert.DoesNotContain("\r", rawStore); // LF only
+                Assert.Contains("Fire=false\n", rawStore);
+                Assert.Contains("BiomeOverlay=false\n", rawStore);
+                Assert.Contains("OthersLayer=true\n", rawStore);
+                Assert.Contains("HiddenCustomPins=ore,cave\n", rawStore);
+                Assert.Contains("Bounties=false\n", rawStore);
+                Assert.Contains("LateAdventureFilter=false\n", rawStore);
+
+                // Simulate uar.exe wiping morgott.valheim.ui.cfg back to pack defaults on Steam launch!
+                File.Delete(cfgPath);
+                var resetCfg = new ConfigFile(cfgPath, true);
+                MapConfig.Bind(resetCfg, storePath);
+
+                // Vanilla filters, layers, and hidden custom pins restored immediately from cache.
+                Assert.False(MapConfig.Filters["Fire"].Value);
+                Assert.False(MapConfig.Filters["Cave"].Value);
+                Assert.False(MapConfig.Filters["Death"].Value);
+                Assert.False(MapConfig.Filters["Hildir"].Value);
+                Assert.True(MapConfig.Filters["Home"].Value);
+                Assert.False(MapConfig.BiomeOverlay.Value);
+                Assert.True(MapConfig.OthersLayer.Value);
+                Assert.Equal("ore,cave", MapConfig.HiddenCustomPins.Value);
+
+                // Toggling another filter BEFORE late mod filters register must still preserve unloaded mod filters in the store.
+                MapConfig.Filters["Home"].Value = false;
+
+                // Late-registered mod filters restore false from the loaded store.
+                MapConfig.BindEpicLoot();
+                Assert.False(MapConfig.ModFilter(MapConfig.BountiesKey).Value);
+                Assert.True(MapConfig.ModFilter(MapConfig.TreasureMapsKey).Value);
+                Assert.False(MapConfig.ModFilter("LateAdventureFilter").Value);
+
+                // Re-enabling a filter & clearing HiddenCustomPins persists immediately too.
+                MapConfig.Filters["Fire"].Value = true;
+                MapConfig.HiddenCustomPins.Value = "";
+                File.Delete(cfgPath);
+                var thirdCfg = new ConfigFile(cfgPath, true);
+                MapConfig.Bind(thirdCfg, storePath);
+                Assert.True(MapConfig.Filters["Fire"].Value);
+                Assert.False(MapConfig.Filters["Home"].Value);
+                Assert.Equal("", MapConfig.HiddenCustomPins.Value);
+                Assert.False(MapConfig.ModFilter("LateAdventureFilter").Value);
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
+        [Fact]
+        public void OneTimeMigrationPreservesExistingCfgValuesIncludingLateModFilters()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), $"morgott-ui-mapmig-{Guid.NewGuid():N}");
+            var cfgPath = Path.Combine(dir, "morgott.valheim.ui.cfg");
+            var storePath = Path.Combine(dir, "map-filters.txt");
+            try
+            {
+                Directory.CreateDirectory(dir);
+                // Pre-update player config with unchecked filters & mod filters, and no map-filters.txt yet.
+                var legacyCfg = new ConfigFile(cfgPath, true);
+                MapConfig.Bind(legacyCfg, storePath: null);
+                MapConfig.Filters["Fire"].Value = false;
+                MapConfig.Filters["Dot"].Value = false;
+                MapConfig.BiomeOverlay.Value = false;
+                MapConfig.OthersLayer.Value = true;
+                MapConfig.HiddenCustomPins.Value = "skull,boss";
+                MapConfig.BindEpicLoot();
+                MapConfig.ModFilter(MapConfig.BountiesKey).Value = false;
+                MapConfig.ModFilter("OrphanModFilter").Value = false;
+                legacyCfg.Save();
+                Assert.False(File.Exists(storePath));
+
+                // First launch after update: map-filters.txt is absent -> migrates everything (even orphaned mod filters before map opens!).
+                var launch1Cfg = new ConfigFile(cfgPath, true);
+                MapConfig.Bind(launch1Cfg, storePath);
+                Assert.True(File.Exists(storePath));
+                Assert.False(MapConfig.Filters["Fire"].Value);
+                Assert.False(MapConfig.Filters["Dot"].Value);
+                Assert.False(MapConfig.BiomeOverlay.Value);
+                Assert.True(MapConfig.OthersLayer.Value);
+                Assert.Equal("skull,boss", MapConfig.HiddenCustomPins.Value);
+
+                // Second launch: uar.exe overwrites morgott.valheim.ui.cfg with fresh defaults.
+                File.Delete(cfgPath);
+                var launch2Cfg = new ConfigFile(cfgPath, true);
+                MapConfig.Bind(launch2Cfg, storePath);
+                Assert.False(MapConfig.Filters["Fire"].Value);
+                Assert.False(MapConfig.Filters["Dot"].Value);
+                Assert.False(MapConfig.BiomeOverlay.Value);
+                Assert.True(MapConfig.OthersLayer.Value);
+                Assert.Equal("skull,boss", MapConfig.HiddenCustomPins.Value);
+                MapConfig.BindEpicLoot();
+                Assert.False(MapConfig.ModFilter(MapConfig.BountiesKey).Value);
+                Assert.False(MapConfig.ModFilter("OrphanModFilter").Value);
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
+        [Fact]
+        public void CacheStoreToleratesCorruptAndEmptyLinesWithoutCrashing()
+        {
+            var parsed = MapFilterStore.Parse(
+                "# comment\r\n" +
+                "\n" +
+                "   \n" +
+                "no_equals_here\n" +
+                "=missing_key\n" +
+                "   =   \n" +
+                "Fire=not_a_bool\n" +
+                "Home = false\r\n" +
+                "OthersLayer = TRUE\n" +
+                "HiddenCustomPins = ore,cave \r\n" +
+                "LateMod=False\n");
+            Assert.False(parsed.Bools.ContainsKey("Fire"));
+            Assert.False(parsed.Bools["Home"]);
+            Assert.True(parsed.Bools["OthersLayer"]);
+            Assert.False(parsed.Bools["LateMod"]);
+            Assert.Equal("ore,cave", parsed.HiddenCustomPins);
+            Assert.Empty(MapFilterStore.Parse(null).Bools);
+            Assert.Null(MapFilterStore.Parse("").HiddenCustomPins);
+
+            var dir = Path.Combine(Path.GetTempPath(), $"morgott-ui-mapcorrupt-{Guid.NewGuid():N}");
+            var cfgPath = Path.Combine(dir, "morgott.valheim.ui.cfg");
+            var storePath = Path.Combine(dir, "map-filters.txt");
+            try
+            {
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(storePath, "garbage\nFire=badbool\nCave=false\n=oops\n");
+                var cfg = new ConfigFile(cfgPath, true);
+                MapConfig.Bind(cfg, storePath);
+                Assert.True(MapConfig.Filters["Fire"].Value); // invalid line skipped -> stays default
+                Assert.False(MapConfig.Filters["Cave"].Value); // valid line still applied
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
+        [Fact]
+        public void ReadFailureOnLockedCacheNeverOverwritesSavedFiltersAfterUnlock()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), $"morgott-ui-maplock-{Guid.NewGuid():N}");
+            var cfgPath = Path.Combine(dir, "morgott.valheim.ui.cfg");
+            var storePath = Path.Combine(dir, "map-filters.txt");
+            const string original = "# Morgott.UI map filters\nBiomeOverlay=false\nBounties=false\nCave=false\nFire=false\nHiddenCustomPins=ore,cave\n";
+            try
+            {
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(storePath, original);
+                var warnings = new List<string>();
+                var cfg = new ConfigFile(cfgPath, true);
+
+                using (new FileStream(storePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    Assert.False(MapFilterStore.TryLoad(storePath, out var direct, out var exists, warnings.Add));
+                    Assert.True(exists);
+                    Assert.False(direct.CanWrite);
+
+                    MapConfig.Bind(cfg, storePath, warnings.Add);
+                }
+
+                Assert.NotEmpty(warnings);
+
+                // After AV lock releases, toggling filters (via helpers or ConfigurationManager direct write) must never wipe map-filters.txt.
+                MapConfig.SetFilter("Home", false);
+                MapConfig.SetBiomeOverlay(false);
+                MapConfig.SetOthersLayer(true);
+                MapConfig.SetHiddenCustomPins("skull");
+                MapConfig.SetModFilter("LateMod", false);
+                MapConfig.Filters["Dot"].Value = false;
+
+                Assert.Equal(original, File.ReadAllText(storePath));
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
+        [Fact]
+        public void LockedCfgStillPersistsFiltersToCacheAndFiresSettingChanged()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), $"morgott-ui-cfglock-{Guid.NewGuid():N}");
+            var cfgPath = Path.Combine(dir, "morgott.valheim.ui.cfg");
+            var storePath = Path.Combine(dir, "cache", "Morgott.UI", "map-filters.txt");
+            try
+            {
+                Directory.CreateDirectory(dir);
+                var warnings = new List<string>();
+                var cfg = new ConfigFile(cfgPath, true);
+                MapConfig.Bind(cfg, storePath, warnings.Add);
+                MapConfig.BindEpicLoot();
+                Assert.True(File.Exists(cfgPath));
+                Assert.False(File.Exists(storePath));
+
+                var counter = new SettingCounter();
+                MapConfig.Filters["Fire"].SettingChanged += counter.OnChanged;
+                MapConfig.BiomeOverlay.SettingChanged += counter.OnChanged;
+                MapConfig.OthersLayer.SettingChanged += counter.OnChanged;
+                MapConfig.HiddenCustomPins.SettingChanged += counter.OnChanged;
+                MapConfig.ModFilter(MapConfig.BountiesKey).SettingChanged += counter.OnChanged;
+
+                using (new FileStream(cfgPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    MapConfig.SetFilter("Fire", false);
+                    MapConfig.SetBiomeOverlay(false);
+                    MapConfig.SetOthersLayer(true);
+                    MapConfig.SetHiddenCustomPins("ore,cave");
+                    MapConfig.SetModFilter(MapConfig.BountiesKey, false);
+                    MapConfig.SetModFilter("LateModWhileLocked", false);
+                }
+
+                Assert.Equal(5, counter.Count);
+                Assert.NotEmpty(warnings);
+                Assert.True(File.Exists(storePath));
+                var raw = File.ReadAllText(storePath);
+                Assert.Contains("Fire=false\n", raw);
+                Assert.Contains("BiomeOverlay=false\n", raw);
+                Assert.Contains("OthersLayer=true\n", raw);
+                Assert.Contains("HiddenCustomPins=ore,cave\n", raw);
+                Assert.Contains("Bounties=false\n", raw);
+                Assert.Contains("LateModWhileLocked=false\n", raw);
+
+                // Next launch with fresh defaults restores every toggle saved while .cfg was locked.
+                File.Delete(cfgPath);
+                var nextCfg = new ConfigFile(cfgPath, true);
+                MapConfig.Bind(nextCfg, storePath);
+                MapConfig.BindEpicLoot();
+                Assert.False(MapConfig.Filters["Fire"].Value);
+                Assert.False(MapConfig.BiomeOverlay.Value);
+                Assert.True(MapConfig.OthersLayer.Value);
+                Assert.Equal("ore,cave", MapConfig.HiddenCustomPins.Value);
+                Assert.False(MapConfig.ModFilter(MapConfig.BountiesKey).Value);
+                Assert.False(MapConfig.ModFilter("LateModWhileLocked").Value);
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
+        [Fact]
         public void AddPinGateBlocksShowPinNameInputAndUnhidesOnlyConfirmedNamedPins()
         {
             Assert.True(MapFilterMath.AllowToggleFilter);
@@ -549,6 +823,12 @@ namespace Morgott.UI.Tests
             Assert.Equal(0, collapsed.VisibleRows);
             Assert.Equal(0f, collapsed.GridHeight);
             Assert.False(collapsed.Scrolling);
+        }
+
+        private sealed class SettingCounter
+        {
+            public int Count;
+            public void OnChanged(object _, EventArgs __) => Count++;
         }
     }
 }

@@ -407,7 +407,7 @@ namespace Morgott.UI.MapScreen
                 if (!MapFilterMath.Present(visible, row, hasPatcher)) continue;
                 if (System.Array.IndexOf(row.Types, type) < 0 || !MapConfig.Filters.TryGetValue(row.Key, out var entry)) continue;
                 var shown = MapFilterMath.Shown(visible, row);
-                if (entry.Value != shown) entry.Value = shown; // SettingChanged -> ApplyFilters: the whole group follows
+                if (entry.Value != shown) MapConfig.SetFilter(row.Key, shown); // SettingChanged -> ApplyFilters: the whole group follows
                 return;
             }
             if ((int)type < 0 || (int)type >= visible.Length) return;
@@ -415,7 +415,7 @@ namespace Morgott.UI.MapScreen
             {
                 if (pair.Value != type || !pair.Key || !pair.Key.TryGetComponent<Button>(out var b)) continue;
                 var mod = ModFilterEntry(b);
-                if (mod != null && mod.Value != visible[(int)type]) mod.Value = visible[(int)type];
+                if (mod != null && mod.Value != visible[(int)type]) MapConfig.SetModFilter(mod.Definition.Key, visible[(int)type]);
                 return;
             }
         }
@@ -555,12 +555,12 @@ namespace Morgott.UI.MapScreen
             if (es && r.Toggle && es.currentSelectedGameObject == r.Toggle.gameObject) es.SetSelectedGameObject(null);
             if (r == _biomeRow)
             {
-                if (MapConfig.BiomeOverlay != null) MapConfig.BiomeOverlay.Value = !MapConfig.BiomeOverlay.Value;
+                if (MapConfig.BiomeOverlay != null) MapConfig.SetBiomeOverlay(!MapConfig.BiomeOverlay.Value);
                 return;
             }
             if (r == _othersRow)
             {
-                if (MapConfig.OthersLayer != null) MapConfig.OthersLayer.Value = !MapConfig.OthersLayer.Value; // SettingChanged -> OthersFog.Rewrite
+                if (MapConfig.OthersLayer != null) MapConfig.SetOthersLayer(!MapConfig.OthersLayer.Value); // SettingChanged -> OthersFog.Rewrite
                 return;
             }
             if (_playerRows.Contains(r))
@@ -572,7 +572,7 @@ namespace Morgott.UI.MapScreen
             if (r.Row != null)
             {
                 var on = !MapFilterMath.Shown(_map.m_visibleIconTypes, r.Row);
-                if (MapConfig.Filters.TryGetValue(r.Row.Key, out var entry)) entry.Value = on; // SettingChanged -> ApplyFilters
+                if (MapConfig.Filters.ContainsKey(r.Row.Key)) MapConfig.SetFilter(r.Row.Key, on); // SettingChanged -> ApplyFilters
                 else if (MapFilterMath.Apply(_map.m_visibleIconTypes, r.Row, on)) _map.m_pinUpdateRequired = true;
                 ApplyFilters();
                 return;
@@ -583,7 +583,7 @@ namespace Morgott.UI.MapScreen
             {
                 var on = !_map.m_visibleIconTypes[(int)type];
                 var modEntry = ModFilterEntry(r.Icon);
-                if (modEntry != null) modEntry.Value = on; // SettingChanged -> ApplyFilters -> ToggleIconFilter
+                if (modEntry != null) MapConfig.SetModFilter(modEntry.Definition.Key, on); // SettingChanged -> ApplyFilters -> ToggleIconFilter
                 if (_map.m_visibleIconTypes[(int)type] != on) _map.ToggleIconFilter(type);
             }
             else r.Icon.onClick.Invoke();

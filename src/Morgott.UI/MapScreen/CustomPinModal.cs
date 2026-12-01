@@ -85,7 +85,7 @@ namespace Morgott.UI.MapScreen
             var csv = CustomPinMath.FormatHiddenIcons(_hiddenCustomIcons);
             if (entry.Value == csv) return;
             _writingHiddenCustomPins = true;
-            try { entry.Value = csv; }
+            try { MapConfig.SetHiddenCustomPins(csv); }
             finally { _writingHiddenCustomPins = false; }
         }
 

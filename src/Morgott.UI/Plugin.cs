@@ -23,7 +23,7 @@ namespace Morgott.UI
     [BepInProcess("valheim.exe")]
     public sealed class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.53.5";
+        public const string Version = "0.53.6";
 
         public static ManualLogSource Log { get; private set; }
         // Our Jotunn localization (Translations\*.json): Compat\ModText re-adds words a mod overwrites in English.
@@ -197,7 +197,7 @@ namespace Morgott.UI
                 new AcceptableValueRange<float>(1f, 1000f)));
             WorldHud.EnemyHudConfig.Bind(Config);
             PlayerHud.BarFxConfig.Bind(Config);
-            MapScreen.MapConfig.Bind(Config);
+            MapScreen.MapConfig.Bind(Config, MapScreen.MapConfig.DefaultStorePath, msg => Log?.LogWarning(msg));
             MapScreen.SeasonHudConfig.Bind(Config);
             WorldHud.ShipHudConfig.Bind(Config);
             GameScreens.RuneRevealConfig.Bind(Config);
