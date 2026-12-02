@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using HarmonyLib;
+using Morgott.Core;
 using Morgott.UI.Compat;
 using Morgott.UI.Ownership;
 using Morgott.UI.Theme;
@@ -96,8 +97,29 @@ namespace Morgott.UI.Screens
 
             AccessoryTooltip.Gather(item, quality, d);
             if (el != null) Apply(el, d, ref raw);
+            AddSetTiers(item, quality, d);
             if (_inGrid) Hints(item, d, el != null);
             return TooltipSheet.Compose(raw, d, Style());
+        }
+
+        private static ISetTiersTooltip _setTiersFailed;
+
+        private static void AddSetTiers(ItemDrop.ItemData item, int quality, TooltipSheet.SheetData d)
+        {
+            if (!Services.TryGet(out ISetTiersTooltip setTiers) || ReferenceEquals(setTiers, _setTiersFailed)) return;
+            try
+            {
+                if (setTiers.TryGetTooltip(Player.m_localPlayer, item, quality, out var st))
+                {
+                    var loc = Localization.instance;
+                    TooltipSheet.AddSetTier(d, in st, loc != null ? loc.Localize : null);
+                }
+            }
+            catch (System.Exception e)
+            {
+                _setTiersFailed = setTiers;
+                Plugin.Log.LogWarning($"[Morgott.UI] ISetTiersTooltip.TryGetTooltip threw, SetTiers tooltips off: {e.GetBaseException().Message}");
+            }
         }
 
         private static void Apply(EpicLootTooltipData.Data el, TooltipSheet.SheetData d, ref string raw)

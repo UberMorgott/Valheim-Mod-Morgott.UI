@@ -868,5 +868,6 @@
   "ui_mpin_icon_star": "Star",
   "ui_mpin_icon_alert": "Danger",
   "ui_mpin_icon_quest": "Quest",
-  "ui_mpin_icon_dot": "Point"
+  "ui_mpin_icon_dot": "Point",
+  "ui_belt_rebind_prompt": "Press key for slot (Esc: cancel, Backspace/Del: clear)"
 }

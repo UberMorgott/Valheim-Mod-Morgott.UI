@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using Morgott.Core;
 
 namespace Morgott.UI.Screens
 {
@@ -28,8 +29,73 @@ namespace Morgott.UI.Screens
         public sealed class SetSection
         {
             public string Name; public int Equipped, Full;
+            public bool FromSetTiers;
             public List<Piece> Pieces = new List<Piece>();
             public List<Bonus> Bonuses = new List<Bonus>();
+        }
+
+        // Appends a [SetTiers] snapshot to d.Sets; omits the piece list when an existing set section already lists the exact same pieces.
+        public static bool AddSetTier(SheetData d, in SetTierTooltipInfo info, Func<string, string> localize = null)
+        {
+            if (d == null || info.Bonuses == null || info.Bonuses.Length == 0) return false;
+            var section = new SetSection
+            {
+                Name = info.LineName ?? "",
+                Equipped = info.WornCount,
+                Full = info.MaxCount,
+                FromSetTiers = true,
+            };
+            for (var i = 0; i < info.Bonuses.Length; i++)
+            {
+                var b = info.Bonuses[i];
+                if (!string.IsNullOrEmpty(b.Text))
+                    section.Bonuses.Add(new Bonus { Count = b.Threshold, Text = b.Text, Active = b.Active });
+            }
+            if (section.Bonuses.Count == 0) return false;
+            if (info.Pieces != null && info.Pieces.Length > 0 && !HasSamePieces(d.Sets, info.Pieces, localize))
+            {
+                for (var i = 0; i < info.Pieces.Length; i++)
+                {
+                    var p = info.Pieces[i];
+                    if (!string.IsNullOrEmpty(p.Name))
+                        section.Pieces.Add(new Piece { Name = p.Name, On = p.Worn });
+                }
+            }
+            d.Sets.Add(section);
+            return true;
+        }
+
+        private static bool HasSamePieces(List<SetSection> existing, SetTierPieceInfo[] pieces, Func<string, string> localize)
+        {
+            if (existing == null || existing.Count == 0 || pieces == null) return false;
+            string Norm(string name)
+            {
+                if (string.IsNullOrEmpty(name)) return "";
+                var s = localize != null ? localize(name) : name;
+                return string.IsNullOrEmpty(s) ? "" : s.Trim();
+            }
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < pieces.Length; i++)
+            {
+                var n = Norm(pieces[i].Name);
+                if (n.Length > 0) names.Add(n);
+            }
+            if (names.Count == 0) return false;
+            for (var s = 0; s < existing.Count; s++)
+            {
+                var list = existing[s].Pieces;
+                if (list == null || list.Count == 0) continue;
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var match = true;
+                for (var i = 0; i < list.Count; i++)
+                {
+                    var n = Norm(list[i].Name);
+                    if (n.Length == 0 || !names.Contains(n)) { match = false; break; }
+                    seen.Add(n);
+                }
+                if (match && seen.Count == names.Count) return true;
+            }
+            return false;
         }
 
         // One status effect of an accessory: its section, the block GetTooltip printed for it and the effect lines.
@@ -222,18 +288,19 @@ namespace Morgott.UI.Screens
                     sb.Append("\n  <color=#").Append(e.Text.StartsWith(InactiveTag, StringComparison.Ordinal) ? s.Dim : e.Color ?? magic)
                       .Append(">◇ ").Append(e.Text.Replace(InactiveTag, inactive)).Append("</color>");
             }
+            if (setLines.Count > 0 && !d.Sets.Exists(set => !set.FromSetTiers))
+            {
+                Section(sb, s, null, s.Accent);
+                foreach (var l in setLines) sb.Append('\n').Append(l);
+            }
             foreach (var set in d.Sets)
             {
-                Section(sb, s, "$ui_tip_set " + set.Name, s.Accent, set.Equipped + "/" + set.Full);
+                var count = set.Full > 0 ? set.Equipped + "/" + set.Full : null;
+                Section(sb, s, "$ui_tip_set " + set.Name, s.Accent, count);
                 foreach (var p in set.Pieces)
                     sb.Append("\n<color=#").Append(p.On ? s.Body : s.Dim).Append(">  ").Append(p.Name).Append("</color>");
                 foreach (var b in set.Bonuses)
                     sb.Append("\n<color=#").Append(b.Active ? s.Accent : s.Dim).Append(">(").Append(b.Count).Append(")  ").Append(b.Text).Append("</color>");
-            }
-            if (d.Sets.Count == 0 && setLines.Count > 0)
-            {
-                Section(sb, s, null, s.Accent);
-                foreach (var l in setLines) sb.Append('\n').Append(l);
             }
             if (!string.IsNullOrEmpty(d.Description))
             {

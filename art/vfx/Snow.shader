@@ -6,7 +6,7 @@
 //   wSnow     = max(wMountain, smoothstep(0.08, 0.14, _MorgottSeasonSnow) * (1 - wAsh) * drift) (seasonal winter covers non-Ashlands biomes in patchy drifts)
 //   worldCov  = wSnow * bare * smoothstep(0, 0.05, G) * smoothstep(_WaterLevel, _WaterLevel + 2.2, y) * smoothstep(_SlopeMin, _SlopeMin + 0.15, wn.y)
 //   base      = 0.1 * wMountain * bareMask                     (vanilla thin snow on Mountain only, so our surface starts on top of it)
-//   deep      = _DepthScale * worldCov * G                     (near deep drifts; fades smoothly into thin = min(0.06, _DepthScale * 0.25) * worldCov over _FadeNear.._FadeFar)
+//   deep      = depthScale * worldCov * G                     (depthScale = lerp(_SeasonalDepthScale, _DepthScale, wMountain); near deep drifts; fades smoothly into thin = min(0.06, depthScale * 0.25) * worldCov over _FadeNear.._FadeFar)
 // Visibility (v.color.x) on loaded Heightmap chunks (_LodHideDistance <= 0.001) depends strictly on world-space worldCov (and piece cutouts),
 // never on distance to _Center, eliminating any crawling fade-band clip at 44-56 m. Distant TerrainLod (_LodHideDistance > 0.001) keeps inner/horizon fades.
 // with G = Deep North depth noise baked per chunk by the consumer (_DepthTex over uv0, _DepthGrid texels per side, texel centres on the chunk grid),
@@ -45,6 +45,7 @@ Shader "Morgott/Snow"
         _ClearedMaskTex ("Paint mask", 2D) = "black" {}
         _DepthTex ("Deep snow G", 2D) = "black" {}
         _DepthScale ("Depth scale (m per G)", Float) = 1.05
+        _SeasonalDepthScale ("Seasonal Depth Scale (<0 = _DepthScale)", Float) = -1.0
         _DepthGrid ("Deep snow G texels per side", Float) = 17
         _Center ("Centre", Vector) = (0, 0, 0, 0)
         _FadeNear ("Fade near (m)", Float) = 50
@@ -68,7 +69,7 @@ Shader "Morgott/Snow"
         sampler2D _TrailTex, _ShelterTex, _ClearedMaskTex, _DepthTex, _SnowNormal;
         float4 _TrailRect, _MorgottShelterRect, _Center;
         fixed4 _Color, _TrailColor;
-        float _FadeNear, _FadeFar, _WaterLevel, _MorgottSeasonSnow, _LodHideDistance;
+        float _FadeNear, _FadeFar, _WaterLevel, _MorgottSeasonSnow, _LodHideDistance, _SeasonalDepthScale;
         half _Drift, _NormalTile, _DepthScale, _DepthGrid, _SlopeMin, _Tess;
 
         struct Input
@@ -151,26 +152,28 @@ Shader "Morgott/Snow"
             float2 tl = wp.xz - _TrailRect.xy;
             half shelter = Shelter(wp.xz);
             float shelterFade = 1.0 - smoothstep(0.05, 0.85, shelter);
+            float seasonalDepth = _SeasonalDepthScale >= 0.0 ? _SeasonalDepthScale : _DepthScale;
+            float depthScale = lerp(seasonalDepth, _DepthScale, wMountain);
             float dyBase, vis, gradScale;
             if (_LodHideDistance <= 0.001)
             {
-                float deep = _DepthScale * worldCov * g;
-                float thin = min(0.06, _DepthScale * 0.25) * worldCov;
+                float deep = depthScale * worldCov * g;
+                float thin = min(0.06, depthScale * 0.25) * worldCov;
                 float h = lerp(thin, deep, nearAmt);
                 half t = Trail(tl) * nearAmt;
                 float pieceKeep = 1.0 - smoothstep(0.92, 0.98, t);
                 dyBase = max(h * (1.0 - t), min(h, 0.06) * pieceKeep); // trail floor; pieces (1) cut it all
-                vis = worldCov * pieceKeep * step(1e-4, _DepthScale);
+                vis = worldCov * pieceKeep * step(1e-4, depthScale);
                 gradScale = h * nearAmt;
             }
             else
             {
                 float innerFade = smoothstep(_LodHideDistance - 6.0, _LodHideDistance + 6.0, distToCenter);
-                float deep = _DepthScale * worldCov * g * nearAmt;
+                float deep = depthScale * worldCov * g * nearAmt;
                 half t = Trail(tl);
                 float pieceKeep = 1.0 - smoothstep(0.92, 0.98, t);
                 dyBase = max(deep * (1.0 - t), min(deep, 0.06) * pieceKeep) * innerFade;
-                vis = worldCov * nearAmt * innerFade * pieceKeep * step(1e-4, _DepthScale);
+                vis = worldCov * nearAmt * innerFade * pieceKeep * step(1e-4, depthScale);
                 gradScale = deep * innerFade;
             }
             float dy = dyBase * shelterFade;

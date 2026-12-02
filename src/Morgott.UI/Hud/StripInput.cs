@@ -68,13 +68,26 @@ namespace Morgott.UI.PlayerHud
 
         public void OnPointerDown(PointerEventData eventData)
         {
+            if (BeltRebind.BlocksFrame(Time.frameCount)) return;
             var player = Player.m_localPlayer;
             if (!player || player.IsDead()) return;
             if (BeltCell(out var kind, out var index))
             {
                 if (!OpenGrid(player)) return; // closed inventory: the HUD cells take no presses (keys use them)
-                var button = eventData.button == PointerEventData.InputButton.Left ? 0 : eventData.button == PointerEventData.InputButton.Right ? 1 : -1;
-                if (button >= 0) BeltBridge.Click(kind, index, button);
+                var button = eventData.button == PointerEventData.InputButton.Left ? 0
+                    : eventData.button == PointerEventData.InputButton.Right ? 1
+                    : eventData.button == PointerEventData.InputButton.Middle ? 2 : -1;
+                var shift = ZInput.GetKey(KeyCode.LeftShift, false) || ZInput.GetKey(KeyCode.RightShift, false);
+                if (BeltRebindMath.IsRebindClick(button, shift))
+                {
+                    if (BeltBridge.CanRebind && BeltBridge.TryGet(player, kind, index, out var slot) && slot.Unlocked)
+                    {
+                        BeltRebind.Begin(kind, index);
+                        return;
+                    }
+                    if (button == 2) return;
+                }
+                if (button == 0 || button == 1) BeltBridge.Click(kind, index, button);
                 return;
             }
             if (TryPos(out var pos))
@@ -127,6 +140,7 @@ namespace Morgott.UI.PlayerHud
         // drop it here as a second press would. A drag that started on this very cell already ran its press here.
         public void OnDrop(PointerEventData eventData)
         {
+            if (BeltRebind.BlocksFrame(Time.frameCount)) return;
             if (eventData.button != PointerEventData.InputButton.Left) return;
             if (Of(eventData.pointerPress) == this) return;
             if (BeltCell(out var kind, out var index))
@@ -148,6 +162,7 @@ namespace Morgott.UI.PlayerHud
         // it in OnDrop, which runs first, so nothing is carried any more).
         public void OnEndDrag(PointerEventData eventData)
         {
+            if (BeltRebind.BlocksFrame(Time.frameCount)) return;
             // a belt cell's press started a vanilla drag (Belt.BeginDrag via HandleClick): the release drops it like a cell
             if (eventData.button != PointerEventData.InputButton.Left || !(TryPos(out _) || BeltCell(out _, out _))) return;
             var playerGrid = OpenGrid(Player.m_localPlayer);

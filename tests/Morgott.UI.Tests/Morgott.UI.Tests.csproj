@@ -32,6 +32,7 @@
     <Compile Include="..\..\src\Morgott.UI\Hud\AmmoMath.cs" Link="Linked\AmmoMath.cs" />
     <Compile Include="..\..\src\Morgott.UI\Hud\BeltMath.cs" Link="Linked\BeltMath.cs" />
     <Compile Include="..\..\src\Morgott.UI\Hud\BeltBridge.cs" Link="Linked\BeltBridge.cs" />
+    <Compile Include="..\..\src\Morgott.UI\Hud\BeltRebindMath.cs" Link="Linked\BeltRebindMath.cs" />
     <Compile Include="..\..\src\Morgott.UI\Hud\MagazineSource.cs" Link="Linked\MagazineSource.cs" />
     <Compile Include="..\..\src\Morgott.UI\InfoScreens\StatsSources.cs" Link="Linked\StatsSources.cs" />
     <Compile Include="..\..\src\Morgott.UI\Restyle\PanelMath.cs" Link="Linked\PanelMath.cs" />

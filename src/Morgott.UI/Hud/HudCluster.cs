@@ -178,8 +178,11 @@ namespace Morgott.UI.PlayerHud
 
         private readonly List<Transform> _suppressedRoots = new List<Transform>();
 
+        private void OnDisable() => BeltRebind.CancelImmediate();
+
         private void OnDestroy()
         {
+            BeltRebind.CancelImmediate();
             if (Instance == this) Instance = null;
             Canvas.willRenderCanvases -= ChatBeforeRender;
         }
@@ -297,11 +300,15 @@ namespace Morgott.UI.PlayerHud
 
         // ---- frame ---------------------------------------------------------------------------------------------
 
+        private void Update() => BeltRebind.Tick();
+
         private void LateUpdate()
         {
             var player = Player.m_localPlayer;
             // Hud.SetVisible hides by moving m_rootObject off screen (Hud.cs:436-448): never place against that.
             var visible = player && !player.IsDead() && _hud.IsVisible() && _hud.m_healthPanel && _hud.m_healthPanel.localScale.x > 0f;
+            if (!visible) BeltRebind.CancelImmediate();
+            else BeltRebind.AfterUpdate();
             if (_themeRevision != ThemeTokens.Revision) RebuildViews();
             if (_canvas) _art.SyncPpu(_canvas.referencePixelsPerUnit);
             SetChildrenActive(visible);
@@ -396,6 +403,7 @@ namespace Morgott.UI.PlayerHud
 
         private void StatusKeys()
         {
+            if (BeltRebind.BlocksFrame(Time.frameCount)) return;
             if (Chat.instance && Chat.instance.HasFocus() || global::Console.IsVisible() || TextInput.IsVisible()) return;
             var key = Plugin.StatusListKey?.Value ?? default;
             var pad = Plugin.StatusListButton?.Value;

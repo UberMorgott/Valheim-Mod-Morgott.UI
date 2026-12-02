@@ -1,4 +1,5 @@
 using System.Linq;
+using Morgott.Core;
 using Morgott.UI.Screens;
 using Xunit;
 
@@ -347,6 +348,214 @@ namespace Morgott.UI.Tests
 
             var sheet = TooltipSheet.Marker + "\n$item_value: <color=orange>20 (100 $item_total)</color>";
             Assert.Equal(sheet, TooltipSheet.PatchVanillaValue(sheet, unitValue: 20, itemStack: 5, stackOverride: 150));
+        }
+
+        [Fact]
+        public void SetTierStandaloneRendersFullBlockForSetlessArmor()
+        {
+            var d = new TooltipSheet.SheetData { Name = "$item_chest_bronze", Description = "$desc" };
+            var info = new SetTierTooltipInfo
+            {
+                LineName = "$mt_settier_vanguard",
+                WornCount = 2,
+                MaxCount = 4,
+                Pieces = new[]
+                {
+                    new SetTierPieceInfo { Name = "$item_helmet_bronze", Worn = true },
+                    new SetTierPieceInfo { Name = "$item_chest_bronze", Worn = true },
+                    new SetTierPieceInfo { Name = "$item_legs_bronze", Worn = false },
+                    new SetTierPieceInfo { Name = "$item_shield_bronze", Worn = false },
+                },
+                Bonuses = new[]
+                {
+                    new SetTierBonusInfo { Threshold = 2, Text = "+10% block power", Active = true },
+                    new SetTierBonusInfo { Threshold = 3, Text = "+12% physical resistance", Active = false },
+                    new SetTierBonusInfo { Threshold = 4, Text = "Stamina gain on block +2", Active = false },
+                },
+            };
+
+            Assert.True(TooltipSheet.AddSetTier(d, in info));
+            var r = TooltipSheet.Compose("$desc\n\n$item_armor: <color=orange>12</color>", d, S);
+            AssertInOrder(r,
+                "$item_armor",
+                "$ui_tip_set $mt_settier_vanguard", "<b>2/4</b>",
+                "<color=#" + S.Body + ">  $item_helmet_bronze</color>",
+                "<color=#" + S.Body + ">  $item_chest_bronze</color>",
+                "<color=#" + S.Dim + ">  $item_legs_bronze</color>",
+                "<color=#" + S.Dim + ">  $item_shield_bronze</color>",
+                "<color=#" + S.Accent + ">(2)  +10% block power</color>",
+                "<color=#" + S.Dim + ">(3)  +12% physical resistance</color>",
+                "<color=#" + S.Dim + ">(4)  Stamina gain on block +2</color>",
+                "$desc");
+        }
+
+        [Fact]
+        public void SetTierAlongsideVanillaElSetDedupesIdenticalPiecesAndKeepsExtraPieces()
+        {
+            // Identical pieces: keeps both vanilla signature block and [SetTiers] block without repeating piece names.
+            var same = new TooltipSheet.SheetData { Name = "$item_helmet_troll", Description = "$desc" };
+            var vanilla = new TooltipSheet.SetSection { Name = "$se_troll", Equipped = 2, Full = 3 };
+            vanilla.Pieces.Add(new TooltipSheet.Piece { Name = "Helmet", On = true });
+            vanilla.Pieces.Add(new TooltipSheet.Piece { Name = "Tunic", On = true });
+            vanilla.Pieces.Add(new TooltipSheet.Piece { Name = "Pants", On = false });
+            vanilla.Bonuses.Add(new TooltipSheet.Bonus { Count = 3, Text = "Sneak +15", Active = false });
+            same.Sets.Add(vanilla);
+
+            var tierSame = new SetTierTooltipInfo
+            {
+                LineName = "Stealth",
+                WornCount = 2,
+                MaxCount = 3,
+                Pieces = new[]
+                {
+                    new SetTierPieceInfo { Name = "Helmet", Worn = true },
+                    new SetTierPieceInfo { Name = "Tunic", Worn = true },
+                    new SetTierPieceInfo { Name = "Pants", Worn = false },
+                },
+                Bonuses = new[]
+                {
+                    new SetTierBonusInfo { Threshold = 2, Text = "-8% sprint stamina", Active = true },
+                    new SetTierBonusInfo { Threshold = 3, Text = "-12% noise", Active = false },
+                },
+            };
+            Assert.True(TooltipSheet.AddSetTier(same, in tierSame));
+            var rSame = TooltipSheet.Compose("$desc\n\n$item_armor: <color=orange>10</color>", same, S);
+            AssertInOrder(rSame, "$ui_tip_set $se_troll", "(3)  Sneak +15", "$ui_tip_set Stealth", "(2)  -8% sprint stamina", "(3)  -12% noise");
+            Assert.Equal(2, Count(rSame, "<b>2/3</b>"));
+            Assert.Equal(1, Count(rSame, "  Helmet"));
+
+            // Extra piece (e.g. cape/ring/shield -> 3/4): keeps the [SetTiers] piece list so the 4th piece is visible.
+            var extra = new TooltipSheet.SheetData { Name = "$item_helmet_troll", Description = "$desc" };
+            extra.Sets.Add(vanilla);
+            var tierExtra = new SetTierTooltipInfo
+            {
+                LineName = "Stealth",
+                WornCount = 3,
+                MaxCount = 4,
+                Pieces = new[]
+                {
+                    new SetTierPieceInfo { Name = "Helmet", Worn = true },
+                    new SetTierPieceInfo { Name = "Tunic", Worn = true },
+                    new SetTierPieceInfo { Name = "Pants", Worn = false },
+                    new SetTierPieceInfo { Name = "Cape", Worn = true },
+                },
+                Bonuses = new[]
+                {
+                    new SetTierBonusInfo { Threshold = 2, Text = "-8% sprint stamina", Active = true },
+                    new SetTierBonusInfo { Threshold = 4, Text = "Backstab +3x", Active = false },
+                },
+            };
+            Assert.True(TooltipSheet.AddSetTier(extra, in tierExtra));
+            var rExtra = TooltipSheet.Compose("$desc\n\n$item_armor: <color=orange>10</color>", extra, S);
+            AssertInOrder(rExtra, "$ui_tip_set $se_troll", "$ui_tip_set Stealth", "<b>3/4</b>", "  Cape", "(2)  -8% sprint stamina", "(4)  Backstab +3x");
+        }
+
+        [Fact]
+        public void SetTierDedupesRawItemTokensAgainstLocalizedDisplayNames()
+        {
+            var map = new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.Ordinal)
+            {
+                ["$item_helmet_troll"] = "Troll leather helmet",
+                ["$item_chest_troll"] = "Troll leather tunic",
+                ["$item_legs_troll"] = "Troll leather pants",
+                ["$item_cape_troll"] = "Troll hide cape",
+            };
+            string Loc(string s) => map.TryGetValue(s, out var v) ? v : s;
+
+            // EpicLootTooltipData stores raw $item_* tokens while ISetTiersTooltip returns localized display names.
+            var d1 = new TooltipSheet.SheetData { Name = "$item_helmet_troll", Description = "$desc" };
+            var el = new TooltipSheet.SetSection { Name = "$se_troll", Equipped = 2, Full = 3 };
+            el.Pieces.Add(new TooltipSheet.Piece { Name = "$item_helmet_troll", On = true });
+            el.Pieces.Add(new TooltipSheet.Piece { Name = "$item_chest_troll", On = true });
+            el.Pieces.Add(new TooltipSheet.Piece { Name = "$item_legs_troll", On = false });
+            el.Bonuses.Add(new TooltipSheet.Bonus { Count = 3, Text = "Sneak +15", Active = false });
+            d1.Sets.Add(el);
+
+            var tierLocalized = new SetTierTooltipInfo
+            {
+                LineName = "Stealth",
+                WornCount = 2,
+                MaxCount = 3,
+                Pieces = new[]
+                {
+                    new SetTierPieceInfo { Name = "Troll leather helmet", Worn = true },
+                    new SetTierPieceInfo { Name = "Troll leather tunic", Worn = true },
+                    new SetTierPieceInfo { Name = "Troll leather pants", Worn = false },
+                },
+                Bonuses = new[] { new SetTierBonusInfo { Threshold = 2, Text = "-8% sprint stamina", Active = true } },
+            };
+            Assert.True(TooltipSheet.AddSetTier(d1, in tierLocalized, Loc));
+            Assert.Empty(d1.Sets[1].Pieces);
+
+            // Reverse direction: existing localized names vs raw $item_* tokens in SetTierTooltipInfo.
+            var d2 = new TooltipSheet.SheetData { Name = "$item_helmet_troll", Description = "$desc" };
+            var elLoc = new TooltipSheet.SetSection { Name = "$se_troll", Equipped = 2, Full = 3 };
+            elLoc.Pieces.Add(new TooltipSheet.Piece { Name = "Troll leather helmet", On = true });
+            elLoc.Pieces.Add(new TooltipSheet.Piece { Name = "Troll leather tunic", On = true });
+            elLoc.Pieces.Add(new TooltipSheet.Piece { Name = "Troll leather pants", On = false });
+            d2.Sets.Add(elLoc);
+
+            var tierRaw = new SetTierTooltipInfo
+            {
+                LineName = "Stealth",
+                WornCount = 2,
+                MaxCount = 3,
+                Pieces = new[]
+                {
+                    new SetTierPieceInfo { Name = "$item_helmet_troll", Worn = true },
+                    new SetTierPieceInfo { Name = "$item_chest_troll", Worn = true },
+                    new SetTierPieceInfo { Name = "$item_legs_troll", Worn = false },
+                },
+                Bonuses = new[] { new SetTierBonusInfo { Threshold = 2, Text = "-8% sprint stamina", Active = true } },
+            };
+            Assert.True(TooltipSheet.AddSetTier(d2, in tierRaw, Loc));
+            Assert.Empty(d2.Sets[1].Pieces);
+
+            // Extra piece still keeps the piece list even when tokens localize to matching base pieces.
+            var d3 = new TooltipSheet.SheetData { Name = "$item_helmet_troll", Description = "$desc" };
+            d3.Sets.Add(el);
+            var tierWithCape = new SetTierTooltipInfo
+            {
+                LineName = "Stealth",
+                WornCount = 3,
+                MaxCount = 4,
+                Pieces = new[]
+                {
+                    new SetTierPieceInfo { Name = "Troll leather helmet", Worn = true },
+                    new SetTierPieceInfo { Name = "Troll leather tunic", Worn = true },
+                    new SetTierPieceInfo { Name = "Troll leather pants", Worn = false },
+                    new SetTierPieceInfo { Name = "Troll hide cape", Worn = true },
+                },
+                Bonuses = new[] { new SetTierBonusInfo { Threshold = 4, Text = "Backstab +3x", Active = false } },
+            };
+            Assert.True(TooltipSheet.AddSetTier(d3, in tierWithCape, Loc));
+            Assert.Equal(4, d3.Sets[1].Pieces.Count);
+        }
+
+        [Fact]
+        public void SetTierDoesNotHideRawVanillaSetParagraphWithoutEpicLoot()
+        {
+            var raw = "$d\n\n$item_armor: <color=orange>20</color>\n\n$item_seteffect (<color=orange>3</color> $item_parts):<color=orange>$se_troll</color>\n$se_sneak: +15";
+            var d = new TooltipSheet.SheetData { Name = "$n", Description = "$d" };
+            var info = new SetTierTooltipInfo
+            {
+                LineName = "Stealth",
+                WornCount = 2,
+                MaxCount = 4,
+                Bonuses = new[] { new SetTierBonusInfo { Threshold = 2, Text = "-8% sprint stamina", Active = true } },
+            };
+            Assert.True(TooltipSheet.AddSetTier(d, in info));
+            var r = TooltipSheet.Compose(raw, d, S);
+            AssertInOrder(r, "$item_armor", "$item_seteffect", "$se_sneak: +15", "$ui_tip_set Stealth", "(2)  -8% sprint stamina", "<i>");
+        }
+
+        [Fact]
+        public void EmptySetTierInfoIsIgnored()
+        {
+            var d = new TooltipSheet.SheetData { Name = "$n" };
+            var empty = new SetTierTooltipInfo { LineName = "Empty", WornCount = 0, MaxCount = 4 };
+            Assert.False(TooltipSheet.AddSetTier(d, in empty));
+            Assert.Empty(d.Sets);
         }
 
         [Fact]

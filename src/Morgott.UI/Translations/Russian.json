@@ -947,5 +947,6 @@
   "ui_mpin_icon_star": "Звезда",
   "ui_mpin_icon_alert": "Опасность",
   "ui_mpin_icon_quest": "Задание",
-  "ui_mpin_icon_dot": "Точка"
+  "ui_mpin_icon_dot": "Точка",
+  "ui_belt_rebind_prompt": "Нажмите клавишу для слота (Esc — отмена, Backspace/Del — очистить)"
 }

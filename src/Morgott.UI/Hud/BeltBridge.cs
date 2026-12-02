@@ -1,5 +1,6 @@
 using System;
 using Morgott.Core;
+using UnityEngine;
 
 namespace Morgott.UI.PlayerHud
 {
@@ -10,10 +11,13 @@ namespace Morgott.UI.PlayerHud
     public static class BeltBridge
     {
         private static IBeltApi _failed; // the provider that threw: belt row off for it (logged once), not every frame
+        private static IBeltKeybindApi _keybindFailed;
 
         private static IBeltApi Api => Services.TryGet(out IBeltApi b) && !ReferenceEquals(b, _failed) ? b : null;
+        private static IBeltKeybindApi KeybindApi => Services.TryGet(out IBeltKeybindApi k) && !ReferenceEquals(k, _keybindFailed) ? k : null;
 
         public static bool Bound => Api != null;
+        public static bool CanRebind => KeybindApi != null;
 
         // Belt hooked ([Belt] Enabled): the wings show belt cells. False = draw nothing belt-related.
         public static bool On
@@ -86,11 +90,47 @@ namespace Morgott.UI.PlayerHud
             catch (Exception e) { return Fail(b, "BeginDrag", e); }
         }
 
+        public static void SetCapturing(bool capturing)
+        {
+            // Always allow SetCapturing(false) to reach the provider even if a prior call failed, so hotkeys never deadlock.
+            var k = capturing ? KeybindApi : (Services.TryGet(out IBeltKeybindApi raw) ? raw : null);
+            if (k == null) return;
+            try { k.IsCapturing = capturing; }
+            catch (Exception e) { FailKeybind(k, "IsCapturing", e); }
+        }
+
+        public static bool SetHotkey(int kind, int index, KeyCode mainKey, KeyCode[] modifiers)
+        {
+            if (KeybindApi is not { } k) return false;
+            try { k.SetHotkey((BeltKind)kind, index, mainKey, modifiers ?? Array.Empty<KeyCode>()); return true; }
+            catch (Exception e) { return LogKeybindError("SetHotkey", e); }
+        }
+
+        public static bool ClearHotkey(int kind, int index)
+        {
+            if (KeybindApi is not { } k) return false;
+            try { k.ClearHotkey((BeltKind)kind, index); return true; }
+            catch (Exception e) { return LogKeybindError("ClearHotkey", e); }
+        }
+
         // A throwing provider member switches the whole row off (logged once) instead of throwing every frame.
         private static bool Fail(IBeltApi b, string what, Exception e)
         {
             _failed = b;
-            Plugin.Log.LogWarning($"[Morgott.UI] Morgott.Power IBeltApi.{what} threw, belt row off: {e.GetBaseException().Message}");
+            Plugin.Log?.LogWarning($"[Morgott.UI] Morgott.Power IBeltApi.{what} threw, belt row off: {e.GetBaseException().Message}");
+            return false;
+        }
+
+        private static bool FailKeybind(IBeltKeybindApi k, string what, Exception e)
+        {
+            _keybindFailed = k;
+            Plugin.Log?.LogWarning($"[Morgott.UI] Morgott.Power IBeltKeybindApi.{what} threw, belt rebind off: {e.GetBaseException().Message}");
+            return false;
+        }
+
+        private static bool LogKeybindError(string what, Exception e)
+        {
+            Plugin.Log?.LogWarning($"[Morgott.UI] Morgott.Power IBeltKeybindApi.{what} threw: {e.GetBaseException().Message}");
             return false;
         }
     }

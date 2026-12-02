@@ -602,8 +602,10 @@ namespace Morgott.UI.PlayerHud
                 if (input) input.HasCell = false; // presses go to the belt (StripInput.BeltCell), never to a grid cell
                 ItemCell(c, p, has ? _cell.Item : null, false, belt: true); // count / glow: BeltState (no per-frame flip)
                 c.Durability(-1f, false);
-                // < 48 px wide (Codex compare): no key label in the HUD, the tooltip carries it
-                c.Key(pad || !has || c.PixelWidth < 48f ? null : _cell.HotkeyLabel);
+                var capturing = BeltRebind.IsCapturingSlot(BeltMath.Potion, i);
+                c.Capturing(capturing);
+                // < 48 px wide (Codex compare): no key label in the HUD, the tooltip carries it; capture "..." always shows
+                c.Key(capturing ? "..." : pad || !has || c.PixelWidth < 48f ? null : _cell.HotkeyLabel);
                 BeltState(c, has, "color.hud.belt.ring.potion");
             }
         }
@@ -615,7 +617,9 @@ namespace Morgott.UI.PlayerHud
                 var c = _food[i];
                 var has = BeltBridge.TryGet(p, BeltMath.Food, i, out _cell);
                 c.Empty(!has || (!_cell.Icon && !_cell.ActiveIcon));
-                c.Key(pad || !has || c.PixelWidth < 48f ? null : _cell.HotkeyLabel); // FoodKey1..5 (unbound by default = "")
+                var capturing = BeltRebind.IsCapturingSlot(BeltMath.Food, i);
+                c.Capturing(capturing);
+                c.Key(capturing ? "..." : pad || !has || c.PixelWidth < 48f ? null : _cell.HotkeyLabel); // FoodKey1..5 (unbound by default = "")
                 BeltState(c, has, "color.hud.belt.ring.food");
             }
         }

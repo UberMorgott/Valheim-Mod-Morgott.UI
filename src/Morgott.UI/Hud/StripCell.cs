@@ -21,9 +21,9 @@ namespace Morgott.UI.PlayerHud
         // Belt cells only (MorgottTweaks belt, approved mockup docs\mockups\belt\a-wings-extended.png): auto-use "A" pip
         // top-right, gear-granted gem at 12 o'clock on the rim. Made on first use.
         private TMP_Text _pip;
-        private Image _gem, _ringTrack;
+        private Image _gem, _ringTrack, _rebind;
         private HudArt _art;
-        private bool _shownPip, _shownGem, _countTimes, _timerSuffix;
+        private bool _shownPip, _shownGem, _shownRebind, _countTimes, _timerSuffix;
         private readonly bool _round;
         private float _side = -1f, _dur = -1f;
         private Sprite _shownIcon;
@@ -196,6 +196,7 @@ namespace Morgott.UI.PlayerHud
             fr.anchoredPosition = Vector2.zero;
             _hasDur = durBand > 0f;
             _shownDurFill = -1f;
+            PlaceRebind();
             PlaceBeltMarks();
             BeltText();
         }
@@ -225,11 +226,40 @@ namespace Morgott.UI.PlayerHud
 
         public void Key(string text)
         {
-            if (ReferenceEquals(text, _shownKey)) return;
+            if (string.Equals(text, _shownKey, System.StringComparison.Ordinal)) return;
             _shownKey = text;
             var on = !string.IsNullOrEmpty(text);
             if (_key.gameObject.activeSelf != on) _key.gameObject.SetActive(on);
             if (on) _key.text = text;
+        }
+
+        // Belt key-capture highlight: distinct gold accent border while waiting for a key.
+        public void Capturing(bool on)
+        {
+            if (on == _shownRebind) return;
+            _shownRebind = on;
+            if (on && !_rebind)
+            {
+                _rebind = _art.Image("Rebind", Root, _round ? "sprite.hud.gp.ring" : "sprite.slot.cell.selected",
+                    "color.text.active", _round ? Image.Type.Simple : Image.Type.Sliced);
+                _rebind.fillCenter = false;
+                if (!_round) _art.Track(_rebind, ThemeTokens.GetFloat("share.hud.strip4.art", 1f));
+                _rebind.transform.SetSiblingIndex(_hover.transform.GetSiblingIndex() + 1);
+                PlaceRebind();
+            }
+            if (_rebind) _rebind.gameObject.SetActive(on && _rebind.sprite);
+        }
+
+        private void PlaceRebind()
+        {
+            if (!_rebind || _side <= 0f) return;
+            var band = _round ? Mathf.Clamp(ThemeTokens.GetFloat("share.hud.strip.timer.band", 0.27f), 0f, 0.5f) * _h : 0f;
+            var bw = _round ? Mathf.Min(_side, _h - band) : _side;
+            var bh = _round ? bw : _h;
+            var oy = (_h - bh) / 2f;
+            var artW = _round ? ThemeTokens.GetFloat("share.hud.strip.socket.art", 1f) : ThemeTokens.GetFloat("share.hud.strip.cell.art.w", 1f);
+            var artH = _round ? artW : ThemeTokens.GetFloat("share.hud.strip.cell.art.h", 1f);
+            Center(_rebind.rectTransform, bw * artW, bh * artH, oy);
         }
 
         // Stack count (<= 0 hides); times = "xN" (belt: the stored stack queued behind a different active item).
@@ -333,6 +363,11 @@ namespace Morgott.UI.PlayerHud
                 var fr = _icon.rectTransform;
                 fr.sizeDelta = new Vector2(disc * 0.62f, disc * 0.62f);
                 fr.anchoredPosition = new Vector2(0f, band / 2f + disc * 0.08f);
+                // top-left key strip clear of the "A" pip (0.76..0.96) so M3 / M4 / Alt+1 / ... never collide or wrap
+                var left = (_side - disc) / 2f + disc * 0.06f;
+                var top = (_h + disc) / 2f + band / 2f;
+                Box(_key.rectTransform, left, _h * 0.5f, disc * 0.68f, Mathf.Max(1f, top - _h * 0.5f - disc * 0.04f));
+                _key.overflowMode = TextOverflowModes.Ellipsis;
                 return;
             }
             // icon keeps Size's hotbar geometry (share.hud.strip.icon of the side, centred) like vanilla HotkeyBar's icon;
