@@ -1092,6 +1092,7 @@ namespace Morgott.UI.CraftingScreen
             var check = DollCell.Mark(_netCheck, "craft.network.check", "station network check mark (gold)");
             check.Outcome = Restyler.Apply(_netCheck, check, ThemeTokens.Role(check.Role)) ? Outcome.Styled : Outcome.Degraded;
             _netLabel = NewText("Label", _net, "$ui_craft_network", "text.body");
+            OwnFit.Claim(_netLabel); // NetworkRow places and sizes it; keep TextInset off (detached station hides _netCheck so TextInset.Row wrote negative margin.x)
             _netLabel.raycastTarget = true; // the whole row toggles
             var button = _net.gameObject.AddComponent<Button>();
             button.targetGraphic = _netBox;

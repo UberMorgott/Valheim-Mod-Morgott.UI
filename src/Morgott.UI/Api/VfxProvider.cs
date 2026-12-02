@@ -7,13 +7,13 @@ namespace Morgott.UI.Api
 {
     // Morgott.Core IVfx implementation (plan 5a): the small "morgott_vfx" bundle next to the DLL (unity BuildVfx), loaded on
     // the first call and kept loaded (handed-out shaders / template live as long as consumer copies may).
-    public sealed class VfxProvider : IVfx, IWebVfx, IOverlayVfx, IGemVfx, ISnowVfx
+    public sealed class VfxProvider : IVfx, IWebVfx, IOverlayVfx, IGemVfx, ISnowVfx, IFrozenIceVfx
     {
         public const string BundleFile = "morgott_vfx";
 
         private readonly string _path;
         private bool _loaded;
-        private Shader _shell, _telegraph, _bossFx, _bar, _grey, _snow, _snowMask;
+        private Shader _shell, _telegraph, _bossFx, _bar, _grey, _snow, _snowMask, _frozenIce;
         private Material _particle, _web, _overlay;
 
         public VfxProvider(string pluginDir) => _path = Path.Combine(pluginDir, BundleFile);
@@ -36,6 +36,7 @@ namespace Morgott.UI.Api
         public Material Overlay() => Load()._overlay;
         public Shader Snow() => Load()._snow;
         public Shader SnowMask() => Load()._snowMask;
+        public Shader FrozenIce() => Load()._frozenIce;
 
         private readonly System.Collections.Generic.Dictionary<GemLook, Material> _gem = new();
 
@@ -138,6 +139,7 @@ namespace Morgott.UI.Api
                     case "Morgott/UI Grey": _grey = s; break;
                     case "Morgott/Snow": _snow = s; break;
                     case "Morgott/Snow Mask": _snowMask = s; break;
+                    case "Morgott/FrozenIce": _frozenIce = s; break;
                 }
             }
             _particle = bundle.LoadAsset<Material>("AdditiveParticle");
@@ -146,7 +148,7 @@ namespace Morgott.UI.Api
             if (_web && (!_web.shader || !_web.shader.isSupported || !_web.mainTexture)) _web = null;
             _overlay = bundle.LoadAsset<Material>("Overlay");
             if (_overlay && (!_overlay.shader || !_overlay.shader.isSupported)) _overlay = null;
-            Plugin.Log.LogInfo($"[Morgott.UI] {BundleFile}: shell {((bool)_shell).ToString()}, telegraph {((bool)_telegraph).ToString()}, boss fx {((bool)_bossFx).ToString()}, bar {((bool)_bar).ToString()}, grey {((bool)_grey).ToString()}, particle {((bool)_particle).ToString()}, web {((bool)_web).ToString()}, overlay {((bool)_overlay).ToString()}, snow {((bool)_snow).ToString()}, snow mask {((bool)_snowMask).ToString()}");
+            Plugin.Log.LogInfo($"[Morgott.UI] {BundleFile}: shell {((bool)_shell).ToString()}, telegraph {((bool)_telegraph).ToString()}, boss fx {((bool)_bossFx).ToString()}, bar {((bool)_bar).ToString()}, grey {((bool)_grey).ToString()}, particle {((bool)_particle).ToString()}, web {((bool)_web).ToString()}, overlay {((bool)_overlay).ToString()}, snow {((bool)_snow).ToString()}, snow mask {((bool)_snowMask).ToString()}, frozen ice {((bool)_frozenIce).ToString()}");
             return this;
         }
     }

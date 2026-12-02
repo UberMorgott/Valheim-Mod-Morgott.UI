@@ -113,9 +113,11 @@ namespace Morgott.UI.InfoScreens
         // Skill steps of the stat breakdown (decompiled 1.0.20): Skills.GetRandomSkillFactor :188-195 (Lerp(0.4, 1, skill)
         // +-0.15, clamped), Attack.GetAttackStamina :481 (-33% x skill), Player.CheckRun :2525 / GetDodgeStaminaUse :5796
         // (Lerp(1, 0.5, skill)), Player.OnSwimming :2637 (Lerp(min, max, skill)).
+        public static float SkillMean(float skillFactor) => 0.4f + 0.6f * Clamp01(skillFactor);
+
         public static void SkillRange(float skillFactor, out float min, out float max)
         {
-            var mid = 0.4f + 0.6f * Clamp01(skillFactor);
+            var mid = SkillMean(skillFactor);
             min = Clamp01(mid - 0.15f);
             max = Clamp01(mid + 0.15f);
         }

@@ -31,6 +31,71 @@ namespace Morgott.UI.InfoScreens
         public static float[] Parts(HitData.DamageTypes d) =>
             new[] { d.m_damage, d.m_blunt, d.m_slash, d.m_pierce, d.m_fire, d.m_frost, d.m_lightning, d.m_poison, d.m_spirit };
 
+        // Strip tool-only damage (woodcutting / mining): enemies ignore m_chop and m_pickaxe.
+        public static HitData.DamageTypes CombatOnly(HitData.DamageTypes d)
+        {
+            d.m_chop = 0f;
+            d.m_pickaxe = 0f;
+            return d;
+        }
+
+        // Sum of combat damage types only (excludes m_chop / m_pickaxe; preserves m_nonPlayer).
+        public static float CombatTotal(HitData.DamageTypes d) => CombatOnly(d).GetTotalDamage();
+
+        // Weapon damage stages matching ItemData.GetDamage (base + quality + world level IncreaseEqually on full DamageTypes),
+        // returning each stage's combat-only delta so the breakdown sums to CombatTotal(final) without phantom residual drift.
+        public static void WeaponStages(
+            HitData.DamageTypes baseDamages,
+            HitData.DamageTypes perLevel,
+            int quality,
+            float worldBonus,
+            out float baseCombat,
+            out float qualityDelta,
+            out float worldDelta)
+        {
+            var d = baseDamages;
+            baseCombat = CombatTotal(d);
+            if (quality > 1) d.Add(perLevel, quality - 1);
+            var afterQuality = CombatTotal(d);
+            qualityDelta = afterQuality - baseCombat;
+            if (worldBonus != 0f) d.IncreaseEqually(worldBonus, true);
+            worldDelta = CombatTotal(d) - afterQuality;
+        }
+
+        // Combat damage type by ResistOrder / ResistWords index (0..7: blunt..spirit).
+        public static float CombatType(HitData.DamageTypes d, int index)
+        {
+            switch (index)
+            {
+                case 0: return d.m_blunt;
+                case 1: return d.m_slash;
+                case 2: return d.m_pierce;
+                case 3: return d.m_fire;
+                case 4: return d.m_frost;
+                case 5: return d.m_lightning;
+                case 6: return d.m_poison;
+                case 7: return d.m_spirit;
+                default: return 0f;
+            }
+        }
+
+        // Mean combat hit (excludes m_chop / m_pickaxe) after conversion and weapon skill factor.
+        public static float CombatMeanHit(HitData.DamageTypes hit, IList<DamageConversion.Source> sources, float skillFactor, float multiplier = 1f) =>
+            CombatTotal(Apply(CombatOnly(hit), sources)) * StatsMath.SkillMean(skillFactor) * multiplier;
+
+        // Typed combat shares into a breakdown (blunt..spirit; excludes m_chop / m_pickaxe).
+        internal static void AddCombatShares(StatBreakdown bd, HitData.DamageTypes shown, Func<string, string> loc)
+        {
+            var total = CombatTotal(shown);
+            if (total <= 0f) return;
+            for (var i = 0; i < 8; i++)
+            {
+                var v = CombatType(shown, i);
+                if (v < 0.5f) continue;
+                bd.Share(loc(Words[i + 1]), v, v / total, i);
+            }
+        }
+
         // d converted by sources; chop / pickaxe stay.
         public static HitData.DamageTypes Apply(HitData.DamageTypes d, IList<DamageConversion.Source> sources)
         {

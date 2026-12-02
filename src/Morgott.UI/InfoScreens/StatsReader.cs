@@ -581,18 +581,10 @@ namespace Morgott.UI.InfoScreens
             var dmg = Explained(Row(c, Kind.Wide, "flame", "$ui_stats_damage"), Explain.Damage);
             if (weapon != null)
             {
-                var d = DamageConvert.Apply(weapon.GetDamage(), DamageConvert.Sources(p)); // as the hit lands (Power gems)
+                var d = DamageConvert.CombatOnly(DamageConvert.Apply(weapon.GetDamage(), DamageConvert.Sources(p))); // as the hit lands (Power gems)
                 var n = 0;
-                n = Damage(dmg.V, n, d.m_blunt, "$inventory_blunt");
-                n = Damage(dmg.V, n, d.m_slash, "$inventory_slash");
-                n = Damage(dmg.V, n, d.m_pierce, "$inventory_pierce");
-                n = Damage(dmg.V, n, d.m_chop, "$inventory_chop");
-                n = Damage(dmg.V, n, d.m_pickaxe, "$inventory_pickaxe");
-                n = Damage(dmg.V, n, d.m_fire, "$inventory_fire");
-                n = Damage(dmg.V, n, d.m_frost, "$inventory_frost");
-                n = Damage(dmg.V, n, d.m_lightning, "$inventory_lightning");
-                n = Damage(dmg.V, n, d.m_poison, "$inventory_poison");
-                n = Damage(dmg.V, n, d.m_spirit, "$inventory_spirit");
+                for (var i = 0; i < ResistWords.Length; i++)
+                    n = Damage(dmg.V, n, DamageConvert.CombatType(d, i), ResistWords[i]);
                 if (n == 0) dmg.V.Append('0');
                 // Damage per second, an estimate ("≈"): the average hit (base x the mean of the weapon skill's random
                 // factor, Skills.GetRandomSkillFactor :188: Lerp(0.4, 1, skill) +-0.15) over the primary attack's

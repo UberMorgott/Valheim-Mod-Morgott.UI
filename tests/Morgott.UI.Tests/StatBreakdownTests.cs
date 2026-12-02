@@ -84,10 +84,10 @@ namespace Morgott.UI.Tests
             bd.Add("Ничего", null, 0.01f, true); // below epsilon: skipped
             bd.Mul("Ничего", null, 1.001f, true); // no-op factor: skipped
             bd.Mul("Медовуха", null, 1.1f, true);
-            // Damage row: 24 x Берсерк 1.05 = 25.2, skill roll x0.28-0.58 shown as the amount it removes.
+            // Damage row: 24 x Берсерк 1.05 = 25.2, skill roll shown as its multiplier range (neutral, no minus).
             const float hit = 25.2f;
-            bd.Range("Навык Ножи", null, hit * (0.28f - 1f), hit * (0.58f - 1f), true);
-            bd.Range("Навык Мечи", null, -8.4f, 0f, true); // skill 100 roll tops at the full hit
+            bd.MulRange("Навык Ножи", null, 0.28f, 0.58f);
+            bd.MulRange("Навык Мечи", null, 1f, 1f);
             bd.ResultRange("За удар", hit * 0.28f, hit * 0.58f);
             Assert.Equal(6, bd.Count);
             Assert.Equal(12f, bd.Sum(StatBreakdown.Op.Add), 3);
@@ -96,11 +96,32 @@ namespace Morgott.UI.Tests
             var text = sb.ToString();
             Assert.Contains("Оружие:  52", text);
             Assert.Contains("<color=#00FF00>+12</color>", text);
-            Assert.Contains("Навык Ножи:  <color=#FF0000>−18,1…−10,6</color>", text);
-            Assert.Contains("Навык Мечи:  <color=#FF0000>−8,4…0</color>", text);
+            Assert.Contains("Навык Ножи:  ×28%–58%", text);
+            Assert.Contains("Навык Мечи:  ×100%", text);
+            Assert.DoesNotContain("FF0000", text);
             Assert.Contains("<color=#00FF00>×1,1</color>", text);
             Assert.Contains("<b>За удар:  7,1–14,6</b>", text);
             Assert.DoesNotContain("Ничего", text);
+        }
+
+        [Fact]
+        public void SkillRowShowsMultiplierRangeAndMatchesPerHit()
+        {
+            // Skill factor 0.5 (e.g. Axes 85 with CombatSkillFactor = 0.5): range 55%–85%, neutral colour, exact PerHit.
+            StatsMath.SkillRange(0.5f, out var min, out var max);
+            const float after = 192f;
+            var bd = new StatBreakdown();
+            bd.Clear("Урон");
+            bd.MulRange("Навык Топоры", null, min, max);
+            bd.ResultRange("За удар", after * min, after * max);
+            var sb = new StringBuilder();
+            bd.Render(sb, true, "00FF00", "FF0000", "AAAAAA");
+            var text = sb.ToString();
+            Assert.Contains("Навык Топоры:  ×55%–85%", text);
+            Assert.DoesNotContain("−", text);
+            Assert.DoesNotContain("-", text);
+            Assert.DoesNotContain("FF0000", text);
+            Assert.Contains("<b>За удар:  105,6–163,2</b>", text);
         }
 
         [Fact]

@@ -665,32 +665,6 @@ namespace Morgott.UI.InfoScreens
 
         // ---- combat ----
 
-        private static readonly string[] DamageWords =
-        {
-            "$inventory_blunt", "$inventory_slash", "$inventory_pierce", "$inventory_chop", "$inventory_pickaxe",
-            "$inventory_fire", "$inventory_frost", "$inventory_lightning", "$inventory_poison", "$inventory_spirit",
-        };
-
-        // Element colour index (ResistIcons order) per DamageWords entry; chop / pickaxe have none.
-        private static readonly int[] DamageColor = { 0, 1, 2, -1, -1, 3, 4, 5, 6, 7 };
-
-        private static float TypeValue(HitData.DamageTypes d, int i)
-        {
-            switch (i)
-            {
-                case 0: return d.m_blunt;
-                case 1: return d.m_slash;
-                case 2: return d.m_pierce;
-                case 3: return d.m_chop;
-                case 4: return d.m_pickaxe;
-                case 5: return d.m_fire;
-                case 6: return d.m_frost;
-                case 7: return d.m_lightning;
-                case 8: return d.m_poison;
-                default: return d.m_spirit;
-            }
-        }
-
         private readonly string[] _elemHex = new string[8];
 
         public string[] ElementHex()
@@ -707,7 +681,7 @@ namespace Morgott.UI.InfoScreens
 
         // Per hit (V Attack.DoMeleeAttack :1380-1422): ItemData.GetDamage (base + per level, V ItemDrop.cs:698-711, + world
         // level) x the random skill factor (Skills.GetRandomSkillFactor :188) x status effects (SEMan.ModifyAttack ->
-        // SE_Stats.ModifyAttack: m_damageModifier for the skill, m_percentigeDamageModifiers).
+        // SE_Stats.ModifyAttack: m_damageModifier for the skill, m_percentigeDamageModifiers). Excludes chop / pickaxe.
         private void Damage(StatBreakdown bd)
         {
             var p = _p;
@@ -718,45 +692,36 @@ namespace Morgott.UI.InfoScreens
                 return;
             }
             var sh = w.m_shared;
-            var game = w.GetDamage();
-            var total = game.GetTotalDamage();
+            var full = w.GetDamage();
+            var total = DamageConvert.CombatTotal(full);
             var sources = DamageConvert.Sources(p);
-            var shown = DamageConvert.Apply(game, sources); // the types the hit lands with (Power conversion gems)
-            var shownTotal = shown.GetTotalDamage();
-            for (var i = 0; i < DamageWords.Length; i++)
-            {
-                var v = TypeValue(shown, i);
-                if (v < 0.5f) continue;
-                bd.Share(Loc(DamageWords[i]), v, shownTotal > 0f ? v / shownTotal : 0f, DamageColor[i]);
-            }
-            bd.Base(Loc("$ui_bd_weapon_base"), sh.m_damages.GetTotalDamage());
-            var levels = sh.m_damagesPerLevel.GetTotalDamage() * Mathf.Max(0, w.m_quality - 1);
+            var shown = DamageConvert.CombatOnly(DamageConvert.Apply(full, sources)); // the types the hit lands with (Power conversion gems)
+            DamageConvert.AddCombatShares(bd, shown, Loc);
+            var worldBonus = w.m_worldLevel > 0 && Game.instance ? w.m_worldLevel * (float)Game.instance.m_worldLevelGearBaseDamage : 0f;
+            DamageConvert.WeaponStages(sh.m_damages, sh.m_damagesPerLevel, w.m_quality, worldBonus, out var baseDmg, out var levels, out var worldDelta);
+            bd.Base(Loc("$ui_bd_weapon_base"), baseDmg);
             bd.Add(Loc("$ui_bd_quality"), null, levels, true);
-            var vanilla = sh.m_damages.GetTotalDamage() + levels;
-            if (w.m_worldLevel > 0 && Game.instance)
-            {
-                var d = sh.m_damages;
-                if (w.m_quality > 1) d.Add(sh.m_damagesPerLevel, w.m_quality - 1);
-                d.IncreaseEqually(w.m_worldLevel * (float)Game.instance.m_worldLevelGearBaseDamage, true); // utility damage kept separate
-                bd.Add(Loc("$ui_bd_world_level"), null, d.GetTotalDamage() - vanilla, true);
-                vanilla = d.GetTotalDamage();
-            }
-            // Every line is a damage amount (no factors shown): effects stack on the running hit, enchantments and
-            // unattributed effect parts fall into Other, the skill roll is the gap from that hit to the final range.
-            var cur = total;
+            bd.Add(Loc("$ui_bd_world_level"), null, worldDelta, true);
+            var vanilla = baseDmg + levels + worldDelta;
+            // Effects run on the full hit (keeping chop/pickaxe so aura/SE bonuses match real combat), attributing each
+            // step's combat-only delta; unattributed patches (Epic Loot, aura postfixes) fall into Other.
+            _hit.m_damage = full;
+            var seCombat = total;
             foreach (var se in Effects())
             {
-                var gain = cur * (AttackFactor(se, sh.m_skillType, game) - 1f);
-                bd.Add(EffectName(se), null, gain, true);
-                cur += gain;
+                var before = seCombat;
+                se.ModifyAttack(sh.m_skillType, ref _hit);
+                seCombat = DamageConvert.CombatTotal(_hit.m_damage);
+                bd.Add(EffectName(se), null, seCombat - before, true);
             }
-            _hit.m_damage = game;
+            _hit.m_damage = full;
             p.GetSEMan().ModifyAttack(sh.m_skillType, ref _hit);
-            var after = _hit.m_damage.GetTotalDamage();
-            Residual(bd, after, vanilla + cur - total, true);
-            after = Conversions(bd, _hit.m_damage, sources, after);
+            var combatAfter = DamageConvert.CombatOnly(_hit.m_damage);
+            var after = DamageConvert.CombatTotal(combatAfter);
+            Residual(bd, after, vanilla + (seCombat - total), true);
+            after = Conversions(bd, combatAfter, sources, after);
             StatsMath.SkillRange(p.GetSkillFactor(sh.m_skillType), out var min, out var max);
-            bd.Range(SkillName(sh.m_skillType), null, after * (min - 1f), after * (max - 1f), true);
+            bd.MulRange(SkillName(sh.m_skillType), null, min, max);
             bd.ResultRange(Loc("$ui_bd_per_hit"), after * min, after * max);
             bd.Note(Loc("$ui_bd_damage_note"));
         }
@@ -768,36 +733,26 @@ namespace Morgott.UI.InfoScreens
         private float Conversions(StatBreakdown bd, HitData.DamageTypes hit, List<Morgott.Core.DamageConversion.Source> sources, float total)
         {
             if (sources.Count == 0) return total;
+            hit = DamageConvert.CombatOnly(hit);
             var parts = DamageConvert.Parts(hit);
             _convPrefix.Clear();
             foreach (var s in sources)
             {
                 var text = DamageConvert.Describe(parts, s, Loc, _comma);
                 _convPrefix.Add(s);
-                var now = DamageConvert.Apply(hit, _convPrefix).GetTotalDamage();
+                var now = DamageConvert.CombatTotal(DamageConvert.Apply(hit, _convPrefix));
                 if (text != null) bd.Add(Loc(s.Name) + ": " + text, null, now - total, true);
                 total = now;
             }
             return total;
         }
 
-        // Damage factor one status effect applies to this weapon's hit.
-        private float AttackFactor(StatusEffect se, Skills.SkillType skill, HitData.DamageTypes d)
-        {
-            var before = d.GetTotalDamage();
-            if (before <= 0f) return 1f;
-            _hit.m_damage = d;
-            se.ModifyAttack(skill, ref _hit);
-            return _hit.m_damage.GetTotalDamage() / before;
-        }
-
         // Mean hit of the current weapon (skill factor mean x status effects), the number the DPS row divides.
         public float MeanHit(Player p, ItemDrop.ItemData w, float multiplier = 1f)
         {
-            var d = w.GetDamage();
-            _hit.m_damage = d;
+            _hit.m_damage = w.GetDamage();
             p.GetSEMan().ModifyAttack(w.m_shared.m_skillType, ref _hit);
-            return DamageConvert.Apply(_hit.m_damage, DamageConvert.Sources(p)).GetTotalDamage() * Mathf.Lerp(0.4f, 1f, p.GetSkillFactor(w.m_shared.m_skillType)) * multiplier;
+            return DamageConvert.CombatMeanHit(_hit.m_damage, DamageConvert.Sources(p), p.GetSkillFactor(w.m_shared.m_skillType), multiplier);
         }
 
         private void Dps(StatBreakdown bd)
