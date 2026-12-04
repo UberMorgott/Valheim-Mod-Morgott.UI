@@ -6,11 +6,12 @@ namespace Morgott.UI.Screens
 {
     // Base attacks per second of a weapon's primary attack, attack key held, no target hit: no skill, status effect or
     // Epic Loot speed. Unity exposes no trigger -> state mapping at runtime, so the timings are baked from the game's
-    // Player_animator + clips (tools/attacktimings writes both tables, game 1.0.21, Therzie clip swaps included);
+    // Player_animator + clips (tools/attacktimings writes both tables, game 1.0.32, Therzie clip swaps included);
     // the caller shows nothing on another game version. An unknown trigger or looping attack has no value.
     public static class WeaponAttackRate
     {
         public const string Token = "$ui_tip_attack_rate";
+        public const int BakedMajor = 1, BakedMinor = 0, BakedPatch = 32;
 
         public struct Attack
         {

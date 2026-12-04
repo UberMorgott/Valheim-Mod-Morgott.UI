@@ -69,5 +69,9 @@ namespace Morgott.UI.Tests
             Assert.Contains("$ui_tip_attack_rate</color>", sheet);
             Assert.DoesNotContain("$ui_tip_attack_rate:", sheet);
         }
+
+        [Fact]
+        public void Baked_game_version_matches_referenced_valheim() =>
+            Assert.Equal(global::Version.CurrentVersion, new GameVersion(WeaponAttackRate.BakedMajor, WeaponAttackRate.BakedMinor, WeaponAttackRate.BakedPatch));
     }
 }

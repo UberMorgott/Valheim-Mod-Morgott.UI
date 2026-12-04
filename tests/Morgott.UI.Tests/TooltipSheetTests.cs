@@ -566,5 +566,34 @@ namespace Morgott.UI.Tests
             Assert.Null(TooltipSheet.Token("<color=orange>$item_noteleport</color>"));
             Assert.Equal("inventory_spirit", TooltipSheet.Token("$inventory_spirit: <color=orange>5</color>"));
         }
+
+        [Fact]
+        public void IconCachePreserves300DistinctIconsAndDeduplicatesKeys()
+        {
+            var cache = new TooltipSheet.IconCache<string>();
+            var ids = new int[300];
+            for (var i = 0; i < ids.Length; i++)
+                ids[i] = cache.GetOrAdd(1000 + i, "icon_" + i);
+
+            Assert.Equal(300, cache.Count);
+            Assert.Equal(15, ids[15]);
+            Assert.Equal(271, ids[271]);
+            // Slot 271 (271 % 16 == 15) must never overwrite slot 15.
+            Assert.Equal("icon_15", cache.Get(ids[15]));
+            Assert.Equal("icon_271", cache.Get(ids[271]));
+            for (var i = 0; i < ids.Length; i++)
+                Assert.Equal("icon_" + i, cache.Get(ids[i]));
+
+            // Duplicate keys reuse the same id without growing and refresh the stored reference.
+            Assert.Equal(15, cache.GetOrAdd(1015, "icon_15_refreshed"));
+            Assert.Equal(300, cache.Count);
+            Assert.Equal("icon_15_refreshed", cache.Get(15));
+
+            // Invalid inputs and out-of-range lookups fail safely.
+            Assert.Equal(-1, cache.GetOrAdd(9999, null));
+            Assert.Equal(300, cache.Count);
+            Assert.Null(cache.Get(-1));
+            Assert.Null(cache.Get(300));
+        }
     }
 }

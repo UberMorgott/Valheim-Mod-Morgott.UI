@@ -24,6 +24,31 @@ namespace Morgott.UI.Screens
         private const char Nbsp = '\u00A0';
 
         public sealed class Effect { public string Text; public string Color; }
+
+        // Append-only icon store keyed by Sprite.GetInstanceID so eager tooltip caches never evict earlier icon ids.
+        public sealed class IconCache<T> where T : class
+        {
+            private readonly List<T> _items = new List<T>();
+            private readonly Dictionary<int, int> _ids = new Dictionary<int, int>();
+
+            public int Count => _items.Count;
+
+            public int GetOrAdd(int key, T item)
+            {
+                if (item == null) return -1;
+                if (_ids.TryGetValue(key, out var id))
+                {
+                    _items[id] = item;
+                    return id;
+                }
+                id = _items.Count;
+                _ids[key] = id;
+                _items.Add(item);
+                return id;
+            }
+
+            public T Get(int id) => id >= 0 && id < _items.Count ? _items[id] : null;
+        }
         public sealed class Piece { public string Name; public bool On; }
         public sealed class Bonus { public int Count; public string Text; public bool Active; }
         public sealed class SetSection

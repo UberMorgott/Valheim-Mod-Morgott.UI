@@ -30,12 +30,15 @@ namespace Morgott.UI.Screens
         [HarmonyFinalizer]
         private static void CreateItemTooltip_Finalizer() => _inGrid = false;
 
-        // Item icons for TooltipDecor, addressed by the id in the sheet's icon link (a tooltip shows at most two sheets:
-        // the item and Epic Loot's comparison).
-        private static readonly Sprite[] Icons = new Sprite[16];
-        private static int _nextIcon;
+        // Item icons for TooltipDecor, addressed by the id in the sheet's icon link. Append-only and deduplicated by
+        // Sprite instance id so eager tooltip builders (e.g. GemVaultTab) never overwrite earlier ids.
+        private static readonly TooltipSheet.IconCache<Sprite> Icons = new TooltipSheet.IconCache<Sprite>();
 
-        internal static Sprite Icon(int id) => id >= 0 && id < Icons.Length ? Icons[id] : null;
+        internal static Sprite Icon(int id)
+        {
+            var sprite = Icons.Get(id);
+            return sprite ? sprite : null;
+        }
 
         public static TooltipSheet.Style Style()
         {
@@ -81,12 +84,7 @@ namespace Morgott.UI.Screens
             };
 
             var icon = item.GetIcon();
-            if (icon)
-            {
-                d.IconId = _nextIcon;
-                Icons[_nextIcon] = icon;
-                _nextIcon = (_nextIcon + 1) % Icons.Length; // ring: ids of live sheets stay valid
-            }
+            if (icon) d.IconId = Icons.GetOrAdd(icon.GetInstanceID(), icon);
             if (s.m_useDurability)
             {
                 d.Durability = item.m_durability;

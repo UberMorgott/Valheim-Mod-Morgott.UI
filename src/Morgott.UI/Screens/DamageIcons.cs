@@ -117,8 +117,8 @@ namespace Morgott.UI.Screens
         }
 
         // The game version WeaponAttackRate's animator timings were baked from: another version shows no rate.
-        // Re-bake after a game update: `go -C tools/attacktimings run . -write`, then set this version.
-        private static readonly GameVersion AttackTimingsVersion = new GameVersion(1, 0, 21);
+        // Re-bake after a game update: `go -C tools/attacktimings run . -write`, then bump WeaponAttackRate.Baked*.
+        private static readonly GameVersion AttackTimingsVersion = new GameVersion(WeaponAttackRate.BakedMajor, WeaponAttackRate.BakedMinor, WeaponAttackRate.BakedPatch);
 
         // Skill 0 values: full draw (Humanoid.GetAttackDrawPercentage :367), full reload (ItemData.GetWeaponLoadingTime :770).
         private static WeaponAttackRate.Attack BaseAttack(Attack a) => new WeaponAttackRate.Attack
