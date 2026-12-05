@@ -1302,7 +1302,7 @@
     { "token": "size.stats.card.bottom", "value": 16 },
     { "token": "size.stats.row.bar", "value": 26 },
     { "token": "size.stats.row.divider", "value": 14 },
-    { "token": "size.stats.row.note", "value": 27 },
+    { "token": "size.stats.row.note", "value": 30 },
     { "token": "size.stats.row.cell", "value": 72 },
     { "token": "size.stats.row.dish", "value": 76 },
     { "token": "size.stats.row.dish.min", "value": 54 },

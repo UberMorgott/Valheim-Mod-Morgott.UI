@@ -106,6 +106,8 @@ namespace Morgott.UI.InfoScreens
         private readonly StatsReader _reader = new StatsReader();
         private readonly float[] _tops = new float[32];
         private readonly float[] _heights = new float[32];
+        private readonly float[] _mins = new float[32];
+        private readonly bool[] _fixed = new bool[32];
 
         public bool IsOpen => _root && _root.gameObject.activeSelf;
 
@@ -764,11 +766,18 @@ namespace Morgott.UI.InfoScreens
             Place(c.View, D(view.X, view.Y, view.W, view.H));
             c.ViewH = view.H;
             var n = Mathf.Min(c.Used, _heights.Length);
-            for (var i = 0; i < n; i++) { _kinds[i] = Shape(c.Rows[i]); _heights[i] = RowHeight(c.Index, _kinds[i]); }
+            for (var i = 0; i < n; i++)
+            {
+                var r = c.Rows[i];
+                _kinds[i] = Shape(r);
+                _heights[i] = RowHeight(c.Index, _kinds[i]);
+                _fixed[i] = _kinds[i] == Kind.Bar || _kinds[i] == Kind.Divider;
+                _mins[i] = MinRowHeight(r, _kinds[i]);
+            }
             // Food: 0..N dishes from the live slot count; when they do not fit, every dish row shrinks evenly (down to
             // the min), only then the card scrolls. Never clipped.
             if (c.Index == 4) CompressDishes(n, view.H);
-            else FitRows(n, view.H);
+            else StatsMath.FitRows(_heights, _mins, _fixed, n, view.H, T("size.stats.row.fit.min", 0.85f));
             c.ContentH = StatsMath.Stack(_heights, n, 0f, _tops);
             c.Scroll = StatsMath.SnapScroll(c.Scroll, _tops, n, c.ContentH, c.ViewH);
             for (var i = 0; i < n; i++)
@@ -789,37 +798,71 @@ namespace Morgott.UI.InfoScreens
             }
         }
 
-        // Any other card: when its rows overflow the view, every row (not bars / dividers) shrinks by one factor so the
-        // card fits, down to size.stats.row.fit.min of its pitch; only past that it scrolls. No half-cut last row.
-        private void FitRows(int n, float viewH)
+        // Minimum box height (design px) so a single-line TMP label at `designFont` (floored by Readable) never drops line 0.
+        private float MinLineDesign(TMP_Text text, float designFont)
         {
-            float flex = 0f, fixedH = 0f;
-            for (var i = 0; i < n; i++)
+            var fontSize = Mathf.Max(designFont * _scale, text ? Readable.Units(text, T("size.text.readable", 16f)) : 0f);
+            var ratio = 1.3f;
+            if (text && text.font)
             {
-                if (_kinds[i] == Kind.Bar || _kinds[i] == Kind.Divider) fixedH += _heights[i];
-                else flex += _heights[i];
+                var fi = text.font.faceInfo;
+                if (fi.pointSize > 0f) ratio = Mathf.Max(fi.lineHeight, fi.ascentLine - fi.descentLine) * fi.scale / fi.pointSize;
             }
-            if (flex <= 0f || flex + fixedH <= viewH) return;
-            var f = Mathf.Max(T("size.stats.row.fit.min", 0.85f), (viewH - fixedH) / flex);
-            for (var i = 0; i < n; i++)
-                if (_kinds[i] != Kind.Bar && _kinds[i] != Kind.Divider) _heights[i] *= f;
+            var margin = text ? text.margin.y + text.margin.w : 0f;
+            return StatsMath.MinLineHeight(fontSize, ratio, margin, Mathf.Max(_scale, 0.05f));
+        }
+
+        private float MinRowHeight(Row r, Kind kind)
+        {
+            var label = T("size.stats.font.label", 21f);
+            var value = T("size.stats.font.value", 22f);
+            var sub = T("size.stats.font.sub", 16.5f);
+            switch (kind)
+            {
+                case Kind.Bar:
+                case Kind.Divider: return 0f;
+                case Kind.Note: return MinLineDesign(r.Label, T("size.stats.font.note", 17.5f));
+                case Kind.Name: return MinLineDesign(r.Label, T("size.stats.font.name", 20f));
+                case Kind.Wide: return MinLineDesign(r.Label, label);
+                case Kind.Cell: return Mathf.Max(MinLineDesign(r.Label, label), MinLineDesign(r.Value, value)) + 6f;
+                case Kind.Dish:
+                    {
+                        var l = MinLineDesign(r.Label, label);
+                        var s = MinLineDesign(r.Sub, T("size.stats.font.dish.sub", 17.5f));
+                        return Mathf.Max(MinLineDesign(r.Value, value), Mathf.Max(Mathf.Max(l, s), l + s - 10f));
+                    }
+                case Kind.PairSub:
+                case Kind.TallSub:
+                    {
+                        var top = Mathf.Max(MinLineDesign(r.Label, label), MinLineDesign(r.Value, value));
+                        var s = MinLineDesign(r.Sub, sub);
+                        return Mathf.Max(Mathf.Max(top, s), top + s - 10f);
+                    }
+                default: return Mathf.Max(MinLineDesign(r.Label, label), MinLineDesign(r.Value, value));
+            }
         }
 
         private readonly Kind[] _kinds = new Kind[32];
         // Shrinks the dish rows of the food card evenly so all rows fit the view (StatsMath.Compress), not below
-        // size.stats.row.dish.min.
+        // size.stats.row.dish.min or the text line-height floor.
         private void CompressDishes(int n, float viewH)
         {
             var dishes = 0;
             var total = 0f;
+            var dishMin = T("size.stats.row.dish.min", 54f);
             for (var i = 0; i < n; i++)
             {
+                if (_cards[4].Rows[i].Kind == Kind.Dish)
+                {
+                    dishes++;
+                    dishMin = Mathf.Max(dishMin, _mins[i]);
+                }
+                else _heights[i] = Mathf.Max(_heights[i], _mins[i]);
                 total += _heights[i];
-                if (_cards[4].Rows[i].Kind == Kind.Dish) dishes++;
             }
-            var h = StatsMath.Compress(total, viewH, dishes, T("size.stats.row.dish", 76f), T("size.stats.row.dish.min", 54f));
+            var h = StatsMath.Compress(total, viewH, dishes, T("size.stats.row.dish", 76f), dishMin);
             for (var i = 0; i < n; i++)
-                if (_cards[4].Rows[i].Kind == Kind.Dish) _heights[i] = h;
+                if (_cards[4].Rows[i].Kind == Kind.Dish) _heights[i] = Mathf.Max(h, _mins[i]);
         }
 
         // Row heights (design px) per card: the mockup's pitches (resources 32 / 26 / 48, resistances 58, movement 38,
@@ -830,7 +873,7 @@ namespace Morgott.UI.InfoScreens
             {
                 case Kind.Bar: return T("size.stats.row.bar", 26f);
                 case Kind.Divider: return T("size.stats.row.divider", 14f);
-                case Kind.Note: return T("size.stats.row.note", 27f);
+                case Kind.Note: return T("size.stats.row.note", 30f);
                 case Kind.Cell: return T("size.stats.row.cell", 72f);
                 case Kind.Dish: return T("size.stats.row.dish", 76f);
                 case Kind.Tall: return T("size.stats.row.tall", 90f);
@@ -888,12 +931,17 @@ namespace Morgott.UI.InfoScreens
                         var nx = b.X + T("size.stats.dish.text.x", 84f);
                         var timerW = T("size.stats.dish.timer.w", 58f);
                         var glass = T("size.stats.dish.glass", 22f);
-                        Place(r.Label.rectTransform, D(nx, b.Y + 6f, right - timerW - glass - 8f - nx, b.H * 0.45f));
-                        Place(r.Sub.rectTransform, D(nx, b.Y + b.H * 0.48f, right - timerW - glass - 8f - nx, b.H * 0.42f));
+                        var dishSub = T("size.stats.font.dish.sub", 17.5f);
+                        var lh = Mathf.Min(b.H, Mathf.Max(b.H * 0.45f, MinLineDesign(r.Label, label)));
+                        var sh = Mathf.Min(b.H, Mathf.Max(b.H * 0.42f, MinLineDesign(r.Sub, dishSub)));
+                        var ly = Mathf.Min(b.Y + 6f, b.Bottom - lh);
+                        var sy = Mathf.Min(b.Y + b.H * 0.48f, b.Bottom - sh);
+                        Place(r.Label.rectTransform, D(nx, ly, right - timerW - glass - 8f - nx, lh));
+                        Place(r.Sub.rectTransform, D(nx, sy, right - timerW - glass - 8f - nx, sh));
                         Place(r.Icon2.rectTransform, D(right - timerW - glass - 2f, b.Y + (b.H - glass) / 2f, glass, glass));
                         Place(r.Value.rectTransform, D(right - timerW, b.Y, timerW, b.H));
                         Font(r.Label, label);
-                        Font(r.Sub, T("size.stats.font.dish.sub", 17.5f));
+                        Font(r.Sub, dishSub);
                         Font(r.Value, value);
                         return;
                     }
@@ -913,7 +961,10 @@ namespace Morgott.UI.InfoScreens
             var iw = tall ? T("size.stats.icon.tall", 42f) : iconW;
             if (tall) textX = b.X + T("size.stats.label.x.tall", 74f);
             var shape = Shape(r);
-            var lineH = shape == Kind.PairSub ? b.H * 0.56f : shape == Kind.TallSub ? b.H * 0.68f : b.H;
+            var topMin = Mathf.Max(MinLineDesign(r.Label, r.Kind == Kind.Name ? T("size.stats.font.name", 20f) : label),
+                r.Kind == Kind.Name ? 0f : MinLineDesign(r.Value, value));
+            var lineH = shape == Kind.PairSub ? Mathf.Min(b.H, Mathf.Max(b.H * 0.56f, topMin))
+                : shape == Kind.TallSub ? Mathf.Min(b.H, Mathf.Max(b.H * 0.68f, topMin)) : b.H;
             var iy = shape == Kind.PairSub ? b.Y + (lineH - iw) / 2f : b.Y + (b.H - iw) / 2f;
             Place(r.Icon.rectTransform, D(b.X + 6f, iy, iw, iw));
             // Value column as wide as its text (+ a gap), the label gets the rest: long labels ("Delay after break")
@@ -942,8 +993,10 @@ namespace Morgott.UI.InfoScreens
                 if (r.Sub.gameObject.activeSelf != shown) r.Sub.gameObject.SetActive(shown);
                 if (shown)
                 {
-                    var sy = shape == Kind.TallSub ? b.Y + b.H * 0.56f : b.Y + lineH - 6f;
-                    var sh = shape == Kind.TallSub ? b.H * 0.32f : b.Bottom - sy;
+                    var subMin = MinLineDesign(r.Sub, sub);
+                    var sy = shape == Kind.TallSub ? b.Y + b.H * 0.56f : b.Y + b.H * 0.56f - 6f;
+                    var sh = Mathf.Min(b.H, shape == Kind.TallSub ? Mathf.Max(b.H * 0.32f, subMin) : Mathf.Max(b.Bottom - sy, subMin));
+                    if (sy + sh > b.Bottom) sy = Mathf.Max(b.Y, b.Bottom - sh);
                     Place(r.Sub.rectTransform, D(textX, sy, right - textX, sh));
                     Font(r.Sub, sub);
                 }

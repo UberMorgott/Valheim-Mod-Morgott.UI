@@ -228,6 +228,57 @@ namespace Morgott.UI.InfoScreens
             return y - top;
         }
 
+        // Minimum box height (design px) for one line of TMP text at `fontSize` (canvas units) so TextOverflowModes.Ellipsis
+        // never drops line 0 (+1 canvas unit headroom for float rounding).
+        public static float MinLineHeight(float fontSize, float lineRatio, float verticalMargin, float scale) =>
+            scale > 0f && fontSize > 0f ? (fontSize * lineRatio + verticalMargin + 1f) / scale : 0f;
+
+        // Shrinks flexible rows uniformly to fit `viewH` (down to `minFactor`), never below each row's `minHeights[i]`
+        // (and raises rows already shorter than their text line height, e.g. when the readable floor grows at low GUI scale).
+        // Water-filling: rows hitting their floor lock at `minHeights[i]` so remaining rows absorb the slack down to `minFactor`.
+        public static void FitRows(float[] heights, float[] minHeights, bool[] isFixed, int n, float viewH, float minFactor)
+        {
+            var fixedH = 0f;
+            for (var i = 0; i < n; i++)
+            {
+                if (isFixed[i]) fixedH += heights[i];
+                else if (heights[i] <= minHeights[i])
+                {
+                    heights[i] = minHeights[i];
+                    fixedH += heights[i];
+                }
+            }
+
+            var f = 1f;
+            while (true)
+            {
+                var flex = 0f;
+                for (var i = 0; i < n; i++)
+                    if (!isFixed[i] && heights[i] > minHeights[i]) flex += heights[i];
+                if (flex <= 0f) break;
+
+                f = (viewH - fixedH) / flex;
+                if (f >= 1f) { f = 1f; break; }
+                if (f < minFactor) f = minFactor;
+
+                var locked = false;
+                for (var i = 0; i < n; i++)
+                {
+                    if (isFixed[i] || heights[i] <= minHeights[i]) continue;
+                    if (heights[i] * f < minHeights[i])
+                    {
+                        heights[i] = minHeights[i];
+                        fixedH += heights[i];
+                        locked = true;
+                    }
+                }
+                if (!locked) break;
+            }
+
+            for (var i = 0; i < n; i++)
+                if (!isFixed[i] && heights[i] > minHeights[i]) heights[i] = Math.Max(heights[i] * f, minHeights[i]);
+        }
+
         // Height of each of `count` shrinkable rows (now `full` high) so `total` fits `view`, never below `min`.
         public static float Compress(float total, float view, int count, float full, float min)
         {

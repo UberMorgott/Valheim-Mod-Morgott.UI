@@ -185,6 +185,64 @@ namespace Morgott.UI.Tests
             Assert.Equal(0f, StatsMath.SnapScroll(80f, tops, 10, 200f, 250f), 3);            // fits: no scroll
         }
 
+        [Fact]
+        public void FitRowsNeverShrinksBelowSingleLineFontHeight()
+        {
+            const float ptSansRatio = 77.64f / 60f;
+            const float scale = 0.89486f;
+            // Comfort card (Kind.Note): Readable floor 16.05 canvas units -> 24.33 design px needed; old 27 * 0.85 = 22.95 dropped line 0.
+            var noteMin = StatsMath.MinLineHeight(16.05f, ptSansRatio, 0f, scale);
+            Assert.True(noteMin > 27f * 0.85f);
+            // Combat card (Kind.Pair): value font 22 * scale -> 29.59 design px needed; 31.5 * 0.85 = 26.78 dropped line 0.
+            var pairMin = StatsMath.MinLineHeight(22f * scale, ptSansRatio, 0f, scale);
+            Assert.True(pairMin > 31.5f * 0.85f);
+
+            var heights = new[] { 94f, 58f, 30f, 31.5f, 26f };
+            var mins = new[] { 44f, 44f, noteMin, pairMin, 0f };
+            var isFixed = new[] { false, false, false, false, true };
+            StatsMath.FitRows(heights, mins, isFixed, heights.Length, 150f, 0.85f);
+            Assert.Equal(30f * 0.85f, heights[2], 3);
+            Assert.True(heights[2] >= noteMin);
+            Assert.Equal(pairMin, heights[3], 3);
+            Assert.Equal(26f, heights[4]); // fixed Bar untouched
+
+            // Low GUI scale raises Readable floor above unshrunk pitch: row expands even when card does not overflow.
+            var lowGuiMin = StatsMath.MinLineHeight(20.05f, ptSansRatio, 0f, scale);
+            var h2 = new[] { 30f };
+            StatsMath.FitRows(h2, new[] { lowGuiMin }, new[] { false }, 1, 300f, 0.85f);
+            Assert.Equal(lowGuiMin, h2[0], 3);
+
+            // Default theme note pitch leaves room above PTSans line height even at fit.min.
+            var t = Default();
+            var noteRow = t.floats.Single(f => f.token == "size.stats.row.note").value;
+            var fitMin = t.floats.Single(f => f.token == "size.stats.row.fit.min").value;
+            Assert.True(noteRow * fitMin >= noteMin, $"note={noteRow} fitMin={fitMin} noteMin={noteMin}");
+        }
+
+        [Fact]
+        public void FitRowsRedistributesSlackWhenRowHitsFloor()
+        {
+            // Row 0 hits its floor at 95 while uniform 0.90 would leave 95 + 90 = 185 > 180; water-filling shrinks row 1 to 85 so it fits without scroll.
+            var heights = new[] { 100f, 100f };
+            StatsMath.FitRows(heights, new[] { 95f, 0f }, new[] { false, false }, 2, 180f, 0.85f);
+            Assert.Equal(95f, heights[0], 3);
+            Assert.Equal(85f, heights[1], 3);
+            Assert.Equal(180f, heights[0] + heights[1], 3);
+
+            // Row below minFactor floor (80 < 100 * 0.85) must not lock at 80 when viewH is tighter than minFactor allows.
+            var tight = new[] { 100f, 100f };
+            StatsMath.FitRows(tight, new[] { 80f, 0f }, new[] { false, false }, 2, 150f, 0.85f);
+            Assert.Equal(85f, tight[0], 3);
+            Assert.Equal(85f, tight[1], 3);
+
+            // Cascading floor locks: row 0 locks at 95, pushing factor down to 0.875 so row 1 locks at 88, row 2 absorbs the rest at 87.
+            var cascade = new[] { 100f, 100f, 100f };
+            StatsMath.FitRows(cascade, new[] { 95f, 88f, 0f }, new[] { false, false, false }, 3, 270f, 0.80f);
+            Assert.Equal(95f, cascade[0], 3);
+            Assert.Equal(88f, cascade[1], 3);
+            Assert.Equal(87f, cascade[2], 3);
+        }
+
         private static bool HasSprite(ThemeFile t, string token)
         {
             for (var i = 0; i < t.sprites.Length; i++)
