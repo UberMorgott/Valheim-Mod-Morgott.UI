@@ -919,7 +919,7 @@ namespace Morgott.UI.CraftingScreen
             i.Repair = RepairShown();
             i.CraftType = _gui.m_itemCraftType && _gui.m_itemCraftType.gameObject.activeSelf;
             i.Quality = _gui.m_qualityPanel && _gui.m_qualityPanel.gameObject.activeSelf;
-            i.Network = Network() != null && Station();
+            i.Network = CanToggleNetwork(Network(), Station());
             i.Controls = i.Search && View() is Morgott.Core.ICraftingAvailability view && view.ControlsShown;
             i.StatLines = StatLines();
             i.ChainH = ChainNeed();
@@ -1110,6 +1110,9 @@ namespace Morgott.UI.CraftingScreen
 
         private static CraftingStation Station() => Player.m_localPlayer ? Player.m_localPlayer.GetCurrentCraftingStation() : null;
 
+        private static bool CanToggleNetwork(Morgott.Core.IStationNetwork net, CraftingStation station) =>
+            CraftingMath.ShowNetworkToggle(net != null, station, net is Morgott.Core.IStationZoneInfo z && station ? z.IsZone(station) : (bool?)null);
+
         private void BuildNetwork()
         {
             _net = (RectTransform)new GameObject(Prefix + "Network", typeof(RectTransform)).transform;
@@ -1135,7 +1138,8 @@ namespace Morgott.UI.CraftingScreen
             button.onClick.AddListener(() =>
             {
                 var station = Station();
-                if (Network() is Morgott.Core.IStationNetwork n && station && n.SetDetached(station, !n.IsDetached(station))) StockChanged();
+                var net = Network();
+                if (CanToggleNetwork(net, station) && net.SetDetached(station, !net.IsDetached(station))) StockChanged();
             });
             var tip = _net.gameObject.AddComponent<UITooltip>();
             var list = _gui.m_recipeRequirementList;

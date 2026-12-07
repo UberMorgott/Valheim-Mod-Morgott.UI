@@ -85,6 +85,38 @@ namespace Morgott.UI.Tests
             Assert.Equal(28f, o.NetworkRow.H);
         }
 
+        private sealed class ZoneAwareNetwork : Morgott.Core.IStationNetwork, Morgott.Core.IStationZoneInfo
+        {
+            private readonly bool _zone;
+            public ZoneAwareNetwork(bool zone) => _zone = zone;
+            public bool IsDetached(CraftingStation station) => false;
+            public bool SetDetached(CraftingStation station, bool detached) => _zone;
+            public bool IsZone(CraftingStation station) => _zone;
+        }
+
+        private sealed class LegacyNetwork : Morgott.Core.IStationNetwork
+        {
+            public bool IsDetached(CraftingStation station) => false;
+            public bool SetDetached(CraftingStation station, bool detached) => true;
+        }
+
+        [Fact]
+        public void NetworkToggleHiddenForNonZoneStationsAndShownForZonesOrLegacyProvider()
+        {
+            static bool Resolve(Morgott.Core.IStationNetwork net, bool hasStation) =>
+                CraftingMath.ShowNetworkToggle(net != null, hasStation, net is Morgott.Core.IStationZoneInfo z && hasStation ? z.IsZone(null) : (bool?)null);
+
+            Assert.True(Resolve(new ZoneAwareNetwork(zone: true), hasStation: true));
+            Assert.False(Resolve(new ZoneAwareNetwork(zone: false), hasStation: true));
+            Assert.True(Resolve(new LegacyNetwork(), hasStation: true));
+            Assert.False(Resolve(new ZoneAwareNetwork(zone: true), hasStation: false));
+            Assert.False(Resolve(null, hasStation: true));
+
+            var nonZoneInput = Input(4);
+            nonZoneInput.Network = Resolve(new ZoneAwareNetwork(zone: false), hasStation: true);
+            Assert.True(CraftingMath.Compute(nonZoneInput, new CraftingTokens()).NetworkRow.IsEmpty);
+        }
+
         [Theory]
         [InlineData("Food\nHealth 20", "Honey", "Food\nHealth 20")] // vanilla: name only
         [InlineData("Food\n", "Honey\n<color=#9be37b>Workbench: 1 X</color>", "Food\n\n<color=#9be37b>Workbench: 1 X</color>")] // Patcher lines

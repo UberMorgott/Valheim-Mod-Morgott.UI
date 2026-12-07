@@ -779,6 +779,7 @@
   "ui_sq_chest_few": "сундука",
   "ui_sq_chest_many": "сундуков",
   "ui_sq_no_network": "нет сети",
+  "ui_sq_detached_network": "отключено от сети",
   "ui_sq_fuel": "Топливо",
   "ui_sq_status_idle": "Простаивает",
   "ui_sq_status_working": "Работает",

@@ -700,6 +700,7 @@
   "ui_sq_chest_few": "chests",
   "ui_sq_chest_many": "chests",
   "ui_sq_no_network": "no network",
+  "ui_sq_detached_network": "detached from network",
   "ui_sq_fuel": "Fuel",
   "ui_sq_status_idle": "Idle",
   "ui_sq_status_working": "Working",

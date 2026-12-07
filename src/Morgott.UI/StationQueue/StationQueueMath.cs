@@ -225,6 +225,18 @@ namespace Morgott.UI.StationQueue
             return string.Join(Separator, list);
         }
 
+        // Multi-window network header part: detached beats inNetwork/noNetwork so a detached station never displays misleading "no network".
+        public static string NetworkHeaderText(bool inNetwork, bool detached, int chests,
+            string networkTemplate, string chestOne, string chestFew, string chestMany,
+            string noNetwork, string detachedNetwork) =>
+            detached ? detachedNetwork
+            : inNetwork ? Format(networkTemplate, chests.ToString(CultureInfo.InvariantCulture), Plural(chests, chestOne, chestFew, chestMany))
+            : noNetwork;
+
+        // Single-window network header part: null when connected, detached label when detached, no-network label otherwise.
+        public static string SingleNetworkText(bool inNetwork, bool detached, string noNetwork, string detachedNetwork) =>
+            detached ? detachedNetwork : inNetwork ? null : noNetwork;
+
         // Card text: "50 × Fine wood" / "Wood — ∞" / until template ({0} item, {1} condition item, {2} comparator, {3} threshold)
         // / keep-in-stock count ({0} item, {1} its output, {2} target).
         public static string CardText(StationQueueEntry e, string item, string cond, string untilTemplate, string keepTemplate = null, string output = null)

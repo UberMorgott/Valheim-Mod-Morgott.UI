@@ -1,2 +1,2 @@
 # valbuild ref lock: <file> <version> <sha256 of the raw bytes>. Update with `valbuild ref add <repo> <dll>`.
-Morgott.Core.dll 0.44.0 5c0feacf81f721a8a00a462d1b9c93c6cc081680a455159691ae45946e8b3a3e
+Morgott.Core.dll 0.46.0 9c7de90938abab337ecb26bc3196d1c1f3f191677cf80b5cab0509ccef0a55e9

@@ -504,7 +504,7 @@ namespace Morgott.UI.Tests
                 "ui_sq_keep_net_label", "ui_sq_keep_fuel_label", "ui_sq_keep_now", "ui_sq_keep_now_pending", "ui_sq_keep_now_fuel",
                 "ui_sq_repeat", "ui_sq_oneshot", "ui_sq_choose_mode",
                 "ui_sq_st_running", "ui_sq_st_missing", "ui_sq_st_stocked", "ui_sq_st_pending", "ui_sq_st_blocked", "ui_sq_st_queued",
-                "ui_sq_start", "ui_sq_loaded_seedbed",
+                "ui_sq_start", "ui_sq_loaded_seedbed", "ui_sq_no_network", "ui_sq_detached_network",
             };
             foreach (var k in keys)
             {
@@ -513,6 +513,8 @@ namespace Morgott.UI.Tests
             }
             Assert.Equal("Blocked", en["ui_sq_st_blocked"]);
             Assert.Equal("Заблокировано", ru["ui_sq_st_blocked"]);
+            Assert.Equal("detached from network", en["ui_sq_detached_network"]);
+            Assert.Equal("отключено от сети", ru["ui_sq_detached_network"]);
             // Tab labels fit 135-unit editor tab plates (4..131 = 127 usable at ~18 px, or auto-sized down to 14 px).
             foreach (var k in new[] { "ui_sq_tab_make", "ui_sq_tab_keep", "ui_sq_tab_until", "ui_sq_tab_infinite" })
             {
@@ -722,6 +724,33 @@ namespace Morgott.UI.Tests
                 Assert.True(ev.Length <= 8, $"EN food bar label '{ev}' too long for compact button");
                 Assert.True(rv.Length <= 8, $"RU food bar label '{rv}' too long for compact button");
             }
+        }
+
+        [Fact]
+        public void DetachedHeaderShowsDetachedTextInsteadOfNoNetwork()
+        {
+            Assert.Equal("отключено от сети", StationQueueMath.NetworkHeaderText(
+                inNetwork: false, detached: true, chests: 0,
+                "Сеть: {0} {1}", "сундук", "сундука", "сундуков", "нет сети", "отключено от сети"));
+            Assert.Equal("отключено от сети", StationQueueMath.NetworkHeaderText(
+                inNetwork: true, detached: true, chests: 2,
+                "Сеть: {0} {1}", "сундук", "сундука", "сундуков", "нет сети", "отключено от сети"));
+            Assert.Equal("Сеть: 3 сундука", StationQueueMath.NetworkHeaderText(
+                inNetwork: true, detached: false, chests: 3,
+                "Сеть: {0} {1}", "сундук", "сундука", "сундуков", "нет сети", "отключено от сети"));
+            Assert.Equal("нет сети", StationQueueMath.NetworkHeaderText(
+                inNetwork: false, detached: false, chests: 0,
+                "Сеть: {0} {1}", "сундук", "сундука", "сундуков", "нет сети", "отключено от сети"));
+
+            Assert.Equal("detached from network", StationQueueMath.SingleNetworkText(false, true, "no network", "detached from network"));
+            Assert.Equal("detached from network", StationQueueMath.SingleNetworkText(true, true, "no network", "detached from network"));
+            Assert.Null(StationQueueMath.SingleNetworkText(true, false, "no network", "detached from network"));
+            Assert.Equal("no network", StationQueueMath.SingleNetworkText(false, false, "no network", "detached from network"));
+
+            var state = new StationQueueState { Detached = true };
+            Assert.True(state.Detached);
+            state.Clear();
+            Assert.False(state.Detached);
         }
     }
 }

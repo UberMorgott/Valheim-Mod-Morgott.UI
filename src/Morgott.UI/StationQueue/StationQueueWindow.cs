@@ -789,9 +789,10 @@ namespace Morgott.UI.StationQueue
         private int Stocked(string item) => IsFuel(item) ? Mathf.FloorToInt(_state.FuelLevel) : Have(OutputOf(item));
         private string OutputName(string item) => IsFuel(item) ? W("fuel") : Name(OutputOf(item));
 
-        private string NetworkPart() => _state.InNetwork
-            ? StationQueueMath.Format(W("network"), _state.Chests.ToString(CultureInfo.InvariantCulture), StationQueueMath.Plural(_state.Chests, W("chest_one"), W("chest_few"), W("chest_many")))
-            : W("no_network");
+        private string NetworkPart() => StationQueueMath.NetworkHeaderText(
+            _state.InNetwork, _state.Detached, _state.Chests,
+            W("network"), W("chest_one"), W("chest_few"), W("chest_many"),
+            W("no_network"), W("detached_network"));
 
         // ---------------------------------------------------------------- refresh
 
@@ -1069,7 +1070,7 @@ namespace Morgott.UI.StationQueue
             _sStatus.text = StationQueueMath.Join(
                 StationQueueMath.Loaded(LoadedWord(), _state.Loaded, _state.Capacity, unit),
                 _state.Fuel ? Name(_state.Fuel) + " " + Mathf.FloorToInt(_state.FuelLevel) + "/" + _state.FuelMax : null,
-                _state.InNetwork ? null : W("no_network"),
+                StationQueueMath.SingleNetworkText(_state.InNetwork, _state.Detached, W("no_network"), W("detached_network")),
                 status);
             _sPause.text = _state.Paused ? W("resume") : W("pause");
 

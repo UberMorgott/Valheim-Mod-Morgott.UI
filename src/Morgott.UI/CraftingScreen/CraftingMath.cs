@@ -615,6 +615,11 @@ namespace Morgott.UI.CraftingScreen
             return Math.Max(floor, baseSize * (maxWidth / preferredWidth));
         }
 
+        // Show the "In station network" checkbox only on build-zone stations (Core 0.46.0 IStationZoneInfo).
+        // null isZone = older Patcher without IStationZoneInfo: keep showing the toggle.
+        public static bool ShowNetworkToggle(bool hasNetwork, bool hasStation, bool? isZone) =>
+            hasNetwork && hasStation && (isZone ?? true);
+
         // Full-panel Apply() dirty key: stock epochs (chest/drawer Inventory.Changed) are excluded so background storage
         // updates never re-apply the whole panel; reactive counts/colors update via RowDataDue, MaxAmount and SocketState.
         public struct ApplyState
