@@ -95,8 +95,10 @@ namespace Morgott.UI.MapScreen
         internal void ApplyCustomPinVisuals(Minimap map)
         {
             if (!map || map.m_pins == null) return;
-            foreach (var pin in map.m_pins)
+            var pins = map.m_pins;
+            for (var i = 0; i < pins.Count; i++)
             {
+                var pin = pins[i];
                 if (pin == null || !CustomPinMath.TryDecode(pin.m_name, out var d)) continue;
                 var visible = IsCustomIconVisible(d.IconId);
                 if (pin.m_uiElement)
@@ -116,7 +118,10 @@ namespace Morgott.UI.MapScreen
                         if (sprite && pin.m_iconElement.sprite != sprite) pin.m_iconElement.sprite = sprite;
                     }
                     if (d.HasColor && pin.m_iconElement)
-                        pin.m_iconElement.color = CustomPinMath.ApplyColorPreservingAlpha(pin.m_iconElement.color, d.R, d.G, d.B);
+                    {
+                        var want = CustomPinMath.ApplyColorPreservingAlpha(pin.m_iconElement.color, d.R, d.G, d.B);
+                        if (pin.m_iconElement.color != want) pin.m_iconElement.color = want;
+                    }
                 }
 
                 if (pin.m_NamePinData?.PinNameGameObject)

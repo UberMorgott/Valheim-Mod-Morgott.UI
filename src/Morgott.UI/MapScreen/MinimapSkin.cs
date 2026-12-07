@@ -71,7 +71,16 @@ namespace Morgott.UI.MapScreen
 
         private void OnDestroy()
         {
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                Instance = null;
+                ClearStaticLegendCaches();
+            }
+            if (ReferenceEquals(_pinsContentMap, _map))
+            {
+                _pinsContentMap = null;
+                _pinsContentCount = -1;
+            }
         }
 
         // ---------------------------------------------------------------- small map
@@ -174,10 +183,10 @@ namespace Morgott.UI.MapScreen
                 UpdateDials();
                 // Pins move only when vanilla re-places them (Minimap.UpdatePins, on m_pinUpdateRequired; a frame
                 // throttle such as Skidbladnir's skips whole Updates) or the ring is re-laid out: culled then, not per frame.
-                if (_pinsDirty || PinsVersion != _pinsCulled)
+                if (_pinsDirty || PinLayoutVersion != _pinsCulled)
                 {
                     _pinsDirty = false;
-                    _pinsCulled = PinsVersion;
+                    _pinsCulled = PinLayoutVersion;
                     CullPins();
                     PlaceLabels();
                 }
@@ -346,11 +355,45 @@ namespace Morgott.UI.MapScreen
         }
 
         // Pins inside the map's square but outside the hole would draw over the ring (their material may ignore the
-        // stencil): a CanvasGroup per pin hides them (vanilla never writes it; it re-creates pin objects on a mode switch).
-        // Bumped by the Minimap.UpdatePins postfix (MinimapAdapter).
+        // stencil): a CanvasGroup + CanvasRenderer.cull hides them without attaching nested Canvases or GraphicRaycasters.
+        // PinLayoutVersion bumps on every Minimap.UpdatePins (viewport drag/zoom); PinsVersion bumps only when pin
+        // content actually changes (count/type/name/pos/checked), keeping legend/quest/portal caches warm during pan/zoom.
         internal static int PinsVersion;
+        internal static int PinLayoutVersion;
+        private static int _pinsContentHash, _pinsContentCount = -1;
+        private static Minimap _pinsContentMap;
+        private static readonly List<CanvasRenderer> _cullRenderers = new List<CanvasRenderer>(8);
         private int _pinsCulled = -1;
         private bool _pinsDirty = true;
+
+        internal static void NotePinsUpdated(Minimap map)
+        {
+            PinLayoutVersion++;
+            if (!map || map.m_pins == null) return;
+            var pins = map.m_pins;
+            var count = pins.Count;
+            var hash = 17;
+            unchecked
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    var p = pins[i];
+                    if (p == null) continue;
+                    hash = hash * 31 + (int)p.m_type;
+                    hash = hash * 31 + (p.m_checked ? 1 : 0);
+                    hash = hash * 31 + p.m_pos.GetHashCode();
+                    if (!string.IsNullOrEmpty(p.m_name))
+                        hash = hash * 31 + StringComparer.Ordinal.GetHashCode(p.m_name);
+                }
+            }
+            if (!ReferenceEquals(map, _pinsContentMap) || count != _pinsContentCount || hash != _pinsContentHash)
+            {
+                _pinsContentMap = map;
+                _pinsContentCount = count;
+                _pinsContentHash = hash;
+                PinsVersion++;
+            }
+        }
 
         private void CullPins()
         {
@@ -358,8 +401,10 @@ namespace Morgott.UI.MapScreen
             var map = _mapImage.rectTransform;
             var r = _box * 0.5f * ThemeTokens.GetFloat("ratio.minimap.hole", 0.777f);
             if (!_masked) r = _mapImage.rectTransform.sizeDelta.x * 0.5f * 1.4142f;
-            foreach (var pin in _map.m_pins)
+            var pins = _map.m_pins;
+            for (var i = 0; i < pins.Count; i++)
             {
+                var pin = pins[i];
                 if (pin.m_uiElement == null) continue;
                 var local = (Vector2)map.InverseTransformPoint(pin.m_uiElement.position) - map.rect.center;
                 var square = Mathf.Abs(local.x) <= map.rect.width * 0.5f && Mathf.Abs(local.y) <= map.rect.height * 0.5f;
@@ -378,8 +423,19 @@ namespace Morgott.UI.MapScreen
                 g.blocksRaycasts = false;
             }
             var a = visible ? 1f : 0f;
-            if (g.alpha != a) g.alpha = a;
-            Morgott.UI.Restyle.RenderGate.Set(go, "minimap.ring", !visible); // outside the hole: not drawn
+            if (g.alpha == a) return;
+            g.alpha = a;
+            var cull = !visible;
+            _cullRenderers.Clear();
+            go.GetComponentsInChildren(true, _cullRenderers);
+            for (var i = 0; i < _cullRenderers.Count; i++)
+            {
+                var cr = _cullRenderers[i];
+                if (!cr) continue;
+                if (!cr.cullTransparentMesh) cr.cullTransparentMesh = true;
+                if (cr.cull != cull) cr.cull = cull;
+            }
+            _cullRenderers.Clear();
         }
 
         public static void Stretch(RectTransform rt)
@@ -449,12 +505,12 @@ namespace Morgott.UI.MapScreen
             map.m_icons[i] = entry;
         }
 
-        // Pin markers re-placed (Minimap.cs:1601-1655): apply custom pin visuals synchronously + bump version for cull/legend.
+        // Pin markers re-placed (Minimap.cs:1601-1655): apply custom pin visuals synchronously + update layout/content versions.
         [HarmonyPatch(typeof(Minimap), nameof(Minimap.UpdatePins))]
         [HarmonyPostfix]
         private static void UpdatePins_Postfix(Minimap __instance)
         {
-            MinimapSkin.PinsVersion++;
+            MinimapSkin.NotePinsUpdated(__instance);
             MinimapSkin.Instance?.ApplyCustomPinVisuals(__instance);
         }
 
@@ -467,6 +523,7 @@ namespace Morgott.UI.MapScreen
                 MinimapSkin.Instance?.OnLargeMapClosed();
                 return;
             }
+            MinimapSkin.Instance?.OnLargeMapOpened();
             MinimapSkin.Instance?.ApplyFilters();
         }
     }

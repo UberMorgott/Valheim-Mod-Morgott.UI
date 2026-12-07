@@ -559,12 +559,12 @@ namespace Morgott.UI.MapScreen
             {
                 _sbNextLiveRefresh = now + 0.5f;
                 var playerPos = Player.m_localPlayer ? Player.m_localPlayer.transform.position : Vector3.zero;
-                var lang = Localization.instance != null ? Localization.instance.GetSelectedLanguage() : null;
+                var lang = Words.Language;
                 if (!_ppShown && !PortalPickerService.Dirty
-                    && (float.IsNaN(_ppBuiltPos.x) || (playerPos - _ppBuiltPos).sqrMagnitude > 0.25f || !ReferenceEquals(lang, _ppBuiltLang)))
+                    && (float.IsNaN(_ppBuiltPos.x) || (playerPos - _ppBuiltPos).sqrMagnitude > 0.25f || !string.Equals(lang, _ppBuiltLang, System.StringComparison.Ordinal)))
                     PortalPickerService.Dirty = true;
                 if (!_qDirty
-                    && (float.IsNaN(_qBuiltPos.x) || (playerPos - _qBuiltPos).sqrMagnitude > 0.25f || !ReferenceEquals(lang, _qBuiltLang) || QuestsChanged()))
+                    && (float.IsNaN(_qBuiltPos.x) || (playerPos - _qBuiltPos).sqrMagnitude > 0.25f || !string.Equals(lang, _qBuiltLang, System.StringComparison.Ordinal) || QuestsChanged()))
                     _qDirty = true;
             }
             if (_qPinsVersion != PinsVersion)
@@ -692,7 +692,7 @@ namespace Morgott.UI.MapScreen
             }
             var playerPos = Player.m_localPlayer ? Player.m_localPlayer.transform.position : Vector3.zero;
             _ppBuiltPos = playerPos;
-            _ppBuiltLang = Localization.instance != null ? Localization.instance.GetSelectedLanguage() : null;
+            _ppBuiltLang = Words.Language;
             var referencePos = here.HasValue ? here.Value.Position : playerPos;
             _ppFav = PortalPickerMath.Build(_ppShownScratch, here, referencePos, _ppSearch.text, _ppRows);
             _ppView.Clear();
@@ -730,7 +730,7 @@ namespace Morgott.UI.MapScreen
             }
             var playerPos = Player.m_localPlayer ? Player.m_localPlayer.transform.position : Vector3.zero;
             _qBuiltPos = playerPos;
-            _qBuiltLang = Localization.instance != null ? Localization.instance.GetSelectedLanguage() : null;
+            _qBuiltLang = Words.Language;
             _qHildirMask = HildirKeysMask();
             _qNpcCount = MapQuestSidebarMath.Build(
                 _qCore, _qPins, playerPos, _ppSearch.text, _qRows,
@@ -910,8 +910,8 @@ namespace Morgott.UI.MapScreen
             if (!_ppHint) return;
             var gamepad = travelActive && onPortals && ZInput.IsGamepadActive();
             var mode = (travelActive ? 1 : 0) | (onPortals ? 2 : 0) | (gamepad ? 4 : 0);
-            var lang = Localization.instance != null ? Localization.instance.GetSelectedLanguage() : null;
-            if (mode == _sbHintMode && ReferenceEquals(lang, _sbHintLang)) return;
+            var lang = Words.Language;
+            if (mode == _sbHintMode && string.Equals(lang, _sbHintLang, System.StringComparison.Ordinal)) return;
             _sbHintMode = mode;
             _sbHintLang = lang;
             string text;

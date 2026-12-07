@@ -422,36 +422,7 @@ namespace Morgott.UI.CraftingScreen
             ctx.Role(image, CraftingMath.RowImageRole(n, child, target, canCraft), CraftingMath.RowImageReason(n, child, target));
         }
 
-        // The rows' own context: exactly the roles Context() gives a row's graphics (rows are leaves of the crafting root:
-        // no earlier Context() rule matches inside a row), without rebuilding the whole crafting root's context - that
-        // walked every graphic of m_crafting (~1500 with a mod's pooled cells) with name / parent tests on each open.
         private readonly List<Graphic> _rowGraphics = new List<Graphic>(64);
-
-        private ScreenContext RowContext(List<InventoryGui.RecipeDataPair> rows)
-        {
-            var ctx = new ScreenContext(ScreenId, OwnershipRegistry.Crafting);
-            for (var n = 0; n < rows.Count; n++)
-            {
-                var e = rows[n].InterfaceElement;
-                if (!e) continue;
-                var row = e.transform;
-                _rowGraphics.Clear();
-                row.GetComponentsInChildren(true, _rowGraphics);
-                foreach (var g in _rowGraphics)
-                {
-                    if (!g) continue;
-                    if (g is Image image)
-                    {
-                        if (image.GetComponent<SkinMark>() is SkinMark m && m.Internal) continue;
-                        RowImage(ctx, image, row);
-                    }
-                    else if (g is TMP_Text text) ctx.Role(text, CraftingMath.RowTextRole, RowTextReason);
-                    else if (!(g is TMP_SubMeshUI)) ctx.Role(g, "content", g.GetType().Name + " (input caret / mod graphic, kept)");
-                }
-            }
-            _rowGraphics.Clear();
-            return ctx;
-        }
 
         private bool IsAmountPart(Transform t) =>
             _minus && t.IsChildOf(_minus.transform) || _plus && t.IsChildOf(_plus.transform) || _amountField && t.IsChildOf(_amountField.transform);
@@ -522,7 +493,11 @@ namespace Morgott.UI.CraftingScreen
         // Stock per row, fixed per list build like vanilla's CanCraft (the chain verdict is taken at the same moment), so a
         // row never changes state between rebuilds.
         private readonly Dictionary<Transform, CraftingMath.Stock> _canCraft = new Dictionary<Transform, CraftingMath.Stock>();
+        private readonly Dictionary<Recipe, bool> _chainRowCache = new Dictionary<Recipe, bool>();
         private int _canCraftFrame = -1, _canCraftFirst;
+        private int _chainCacheEpoch = -1, _chainCacheStation;
+        private bool _chainCacheDetached;
+        private float _chainCacheAt;
 
         private CraftingMath.Stock RowStock(Transform row)
         {
@@ -534,10 +509,33 @@ namespace Morgott.UI.CraftingScreen
             _canCraftFirst = first;
             _canCraft.Clear();
             var chain = Chain();
-            foreach (var r in _gui.m_availableRecipes)
-                if (r.InterfaceElement)
-                    _canCraft[r.InterfaceElement.transform] = CraftingMath.StockOf(r.CanCraft,
-                        !r.CanCraft && r.ItemData == null && chain != null && chain.CanCraft(r.Recipe, 1));
+            if (chain != null)
+            {
+                var station = Station();
+                var stationId = station ? station.GetInstanceID() : 0;
+                var detached = station && Network() is Morgott.Core.IStationNetwork net && net.IsDetached(station);
+                var now = Time.unscaledTime;
+                if (_chainCacheEpoch != _stockEpoch || _chainCacheStation != stationId || _chainCacheDetached != detached || now >= _chainCacheAt)
+                {
+                    _chainCacheEpoch = _stockEpoch;
+                    _chainCacheStation = stationId;
+                    _chainCacheDetached = detached;
+                    _chainCacheAt = now + 10f;
+                    _chainRowCache.Clear();
+                }
+            }
+            for (var n = 0; n < rows.Count; n++)
+            {
+                var r = rows[n];
+                if (!r.InterfaceElement) continue;
+                var viaChain = false;
+                if (!r.CanCraft && r.ItemData == null && chain != null && r.Recipe)
+                {
+                    if (!_chainRowCache.TryGetValue(r.Recipe, out viaChain))
+                        _chainRowCache[r.Recipe] = viaChain = chain.CanCraft(r.Recipe, 1);
+                }
+                _canCraft[r.InterfaceElement.transform] = CraftingMath.StockOf(r.CanCraft, viaChain);
+            }
             return _canCraft.TryGetValue(row, out can) ? can : CraftingMath.Stock.Have;
         }
 
@@ -560,13 +558,49 @@ namespace Morgott.UI.CraftingScreen
         private Recipe _cellsRecipe;
         private CraftingMath.Stock _cellsTarget;
 
+        internal struct AmountGuard
+        {
+            public TMP_Text Text;
+            public string String;
+            public float Size;
+            public Color Color;
+            public bool WasDirty, PrefWDirty, PrefHDirty;
+        }
+
         public void StockChanged() => _stockEpoch++;
 
-        public void Requirement(Transform cell, Piece.Requirement req, int quality, int multi, bool shown = true)
+        internal bool SnapshotAmount(Transform cell, out AmountGuard guard)
+        {
+            guard = default;
+            if (!IsRequirementCell(cell)) return false;
+            var go = cell.gameObject;
+            if (!_cellAmount.TryGetValue(go, out var text) || !text)
+            {
+                var amount = cell.Find("res_amount");
+                if (!amount || !amount.TryGetComponent(out text)) return false;
+                _cellAmount[go] = text;
+            }
+            guard = new AmountGuard
+            {
+                Text = text,
+                String = text.text,
+                Size = text.fontSize,
+                Color = text.color,
+                WasDirty = text.m_havePropertiesChanged || text.m_isLayoutDirty || !text.gameObject.activeInHierarchy,
+                PrefWDirty = text.m_isPreferredWidthDirty,
+                PrefHDirty = text.m_isPreferredHeightDirty,
+            };
+            return true;
+        }
+
+        public void Requirement(Transform cell, Piece.Requirement req, int quality, int multi, bool shown = true) =>
+            Requirement(cell, req, quality, multi, shown, default);
+
+        internal void Requirement(Transform cell, Piece.Requirement req, int quality, int multi, bool shown, AmountGuard guard)
         {
             if (!IsRequirementCell(cell)) return; // Hud build pieces draw with it too (Hud.cs)
             _cellReq[cell.gameObject] = (req.m_resItem.m_itemData.m_shared.m_name, req.GetAmount(quality) * multi, multi, req.m_resItem.gameObject.name);
-            if (shown) SocketState(cell.gameObject);
+            if (shown) SocketState(cell.gameObject, guard);
         }
 
         // Prefab id of the requirement cell `go` is (or sits in); null outside the cells. Click (ReqCellClick) and the
@@ -814,7 +848,7 @@ namespace Morgott.UI.CraftingScreen
                     ? (int)view.Sort | ((int)view.Show << 4) | (view.Descending ? 64 : 0) | (view.NewOnly ? 128 : 0) | (view.ControlsShown ? 256 : 0) : 0,
                 PanelsMask = (rl && rl.gameObject.activeSelf ? 1 : 0) + (dr && dr.gameObject.activeSelf ? 2 : 0),
                 DescChanged = desc && !ReferenceEquals(desc.text, _descText),
-                LanguageHash = StringComparer.Ordinal.GetHashCode(Localization.instance.GetSelectedLanguage()),
+                LanguageHash = StringComparer.Ordinal.GetHashCode(Words.Language ?? ""),
                 ThemeRevision = ThemeTokens.Revision,
             };
             return CraftingMath.ApplyKey(in state);
@@ -1359,6 +1393,7 @@ namespace Morgott.UI.CraftingScreen
         // 20261103-191416-2). A theme change restyles all (StyledRows cleared).
         private readonly Dictionary<GameObject, CraftingMath.Stock> _styledRows = new Dictionary<GameObject, CraftingMath.Stock>();
         private readonly List<InventoryGui.RecipeDataPair> _restyle = new List<InventoryGui.RecipeDataPair>();
+        private readonly List<GameObject> _deadRows = new List<GameObject>();
         private int _styledTheme = -1;
         private bool _rowsRebuilt;
 
@@ -1371,43 +1406,149 @@ namespace Morgott.UI.CraftingScreen
 
         private void RestyleRows(List<InventoryGui.RecipeDataPair> rows)
         {
-            if (_styledTheme != ThemeTokens.Revision)
+            var rev = ThemeTokens.Revision;
+            if (_styledTheme != rev)
             {
-                _styledTheme = ThemeTokens.Revision;
+                _styledTheme = rev;
                 _styledRows.Clear();
             }
-            _restyle.Clear();
-            foreach (var r in rows)
-                if (r.InterfaceElement && (!_styledRows.TryGetValue(r.InterfaceElement, out var can) || can != RowStock(r.InterfaceElement.transform)))
-                    _restyle.Add(r);
-            if (_styledRows.Count > 4 * Mathf.Max(64, rows.Count)) // destroyed rows (no pool): drop their keys
+            if (_styledRows.Count > Math.Max(512, rows.Count * 2))
             {
-                _styledRows.Clear();
-                _restyle.Clear();
-                _restyle.AddRange(rows);
+                _deadRows.Clear();
+                foreach (var kv in _styledRows) if (!kv.Key) _deadRows.Add(kv.Key);
+                for (var i = 0; i < _deadRows.Count; i++) _styledRows.Remove(_deadRows[i]);
+                _deadRows.Clear();
+            }
+            var report = Diagnostics.SkinDiagnostics.Get(ScreenId);
+            if (report != null && report.Root != _crafting) report = null;
+            var roleHave = ThemeTokens.Role("craft.row");
+            var roleMiss = ThemeTokens.Role("craft.row.unavailable");
+            var roleSel = ThemeTokens.Role("craft.row.selected");
+            var roleText = ThemeTokens.Role(CraftingMath.RowTextRole);
+            var ensured = false;
+
+            _restyle.Clear();
+            for (var n = 0; n < rows.Count; n++)
+            {
+                var e = rows[n].InterfaceElement;
+                if (!e) continue;
+                var row = e.transform;
+                var now = RowStock(row);
+                if (_styledRows.TryGetValue(e, out var prev))
+                {
+                    if (prev != now)
+                    {
+                        _styledRows[e] = now;
+                        if ((prev != CraftingMath.Stock.Missing) != (now != CraftingMath.Stock.Missing))
+                        {
+                            var bkg = row.Find("bkg");
+                            if (bkg && bkg.TryGetComponent<Image>(out var bkgImg))
+                            {
+                                var canCraft = now != CraftingMath.Stock.Missing;
+                                var roleName = canCraft ? "craft.row" : "craft.row.unavailable";
+                                ApplyRowGraphic(bkgImg, roleName, canCraft ? roleHave : roleMiss, CraftingMath.RowImageReason("bkg", true, false), rev, report);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                _restyle.Add(rows[n]);
             }
             if (_restyle.Count == 0) return;
-            var ctx = RowContext(_restyle);
-            if (ctx == null) return;
-            foreach (var r in _restyle)
+            for (var n = 0; n < _restyle.Count; n++)
             {
-                if (!r.InterfaceElement) continue;
-                Restyler.RestyleSubtree(r.InterfaceElement.transform, _crafting, ctx);
-                _styledRows[r.InterfaceElement] = RowStock(r.InterfaceElement.transform);
+                var e = _restyle[n].InterfaceElement;
+                if (!e) continue;
+                var row = e.transform;
+                var now = RowStock(row);
+                var canCraft = now != CraftingMath.Stock.Missing;
+                var rowBtn = row.GetComponent<Button>();
+                _rowGraphics.Clear();
+                row.GetComponentsInChildren(true, _rowGraphics);
+                for (var j = 0; j < _rowGraphics.Count; j++)
+                {
+                    var g = _rowGraphics[j];
+                    if (!g) continue;
+                    if (g is Image image)
+                    {
+                        if (image.TryGetComponent<SkinMark>(out var im) && im.Internal) continue;
+                        var t = image.transform;
+                        var child = t.parent == row;
+                        var objName = NameCache.Of(t);
+                        var target = rowBtn ? rowBtn.targetGraphic == image : image.GetComponentInParent<Button>(true) is Button b && b.targetGraphic == image;
+                        var roleName = CraftingMath.RowImageRole(objName, child, target, canCraft);
+                        var reason = CraftingMath.RowImageReason(objName, child, target);
+                        if (roleName == "content")
+                        {
+                            if (im) { Restyler.Revert(im); im.Role = "content"; im.Outcome = Outcome.Content; im.Reason = reason; }
+                            report?.Append(image, _crafting, new Classification { Role = "content", Outcome = Outcome.Content, Reason = reason });
+                            continue;
+                        }
+                        if (!ensured) { ThemeTokens.EnsureFontFallbacks(); ensured = true; }
+                        var resolved = roleName == "craft.row" ? roleHave : roleName == "craft.row.unavailable" ? roleMiss : roleName == "craft.row.selected" ? roleSel : ThemeTokens.Role(roleName);
+                        ApplyRowGraphic(image, roleName, resolved, reason, rev, report);
+                    }
+                    else if (g is TMP_Text text)
+                    {
+                        if (!ensured) { ThemeTokens.EnsureFontFallbacks(); ensured = true; }
+                        ApplyRowGraphic(text, CraftingMath.RowTextRole, roleText, RowTextReason, rev, report);
+                    }
+                    else if (!(g is TMP_SubMeshUI))
+                    {
+                        var reason = g.GetType().Name + " (input caret / mod graphic, kept)";
+                        if (g.TryGetComponent<SkinMark>(out var gm) && !gm.Internal) { Restyler.Revert(gm); gm.Role = "content"; gm.Outcome = Outcome.Content; gm.Reason = reason; }
+                        report?.Append(g, _crafting, new Classification { Role = "content", Outcome = Outcome.Content, Reason = reason });
+                    }
+                }
+                _styledRows[e] = now;
             }
+            _rowGraphics.Clear();
             _restyle.Clear();
+        }
+
+        private void ApplyRowGraphic(Graphic g, string roleName, ResolvedRole resolved, string reason, int rev, Diagnostics.ScreenReport report)
+        {
+            var mark = g.GetComponent<SkinMark>();
+            if (mark)
+            {
+                if (!mark.IsOwnMark) mark.BoundInstance = g.gameObject.GetInstanceID();
+                if (mark.Role == roleName && mark.ThemeRevision == rev && mark.Outcome == Outcome.Styled)
+                {
+                    report?.Append(g, _crafting, new Classification { Role = roleName, Outcome = Outcome.Styled, Reason = mark.Reason });
+                    return;
+                }
+            }
+            if (resolved == null)
+            {
+                report?.Append(g, _crafting, Classification.Unknown($"role '{roleName}' not in theme ({reason})"));
+                return;
+            }
+            if (!mark)
+            {
+                mark = g.gameObject.AddComponent<SkinMark>();
+                mark.BoundInstance = g.gameObject.GetInstanceID();
+                mark.OriginalSprite = g is Image img && img.sprite ? img.sprite.name : null;
+                mark.hideFlags = HideFlags.HideInInspector;
+            }
+            mark.Role = roleName;
+            mark.Reason = reason;
+            var applied = Restyler.Apply(g, mark, resolved);
+            mark.Outcome = applied ? Outcome.Styled : Outcome.Degraded;
+            if (!applied) mark.Reason = $"{reason}; asset missing for '{resolved.SpriteToken ?? resolved.FontToken}'";
+            report?.Append(g, _crafting, new Classification { Role = roleName, Outcome = mark.Outcome, Reason = mark.Reason });
         }
 
         // A chain-craftable row gets vanilla's craftable look (AddRecipeToList :1352 icon, :1360 name: white), which every
         // rebuild resets to the unavailable one on reused rows.
         private void ChainRows(List<InventoryGui.RecipeDataPair> rows)
         {
-            foreach (var r in rows)
+            for (var n = 0; n < rows.Count; n++)
             {
+                var r = rows[n];
                 if (!r.InterfaceElement || RowStock(r.InterfaceElement.transform) != CraftingMath.Stock.Chain) continue;
                 var t = r.InterfaceElement.transform;
-                if (t.Find("icon") is Transform icon && icon.TryGetComponent<Image>(out var image)) image.color = Color.white;
-                if (t.Find("name") is Transform name && name.TryGetComponent<TMP_Text>(out var text)) text.color = Color.white;
+                if (t.Find("icon") is Transform icon && icon.TryGetComponent<Image>(out var image) && image.color != Color.white) image.color = Color.white;
+                if (t.Find("name") is Transform name && name.TryGetComponent<TMP_Text>(out var text) && text.color != Color.white) text.color = Color.white;
             }
         }
 
@@ -1592,13 +1733,65 @@ namespace Morgott.UI.CraftingScreen
         // its height is capped (size.craft.chain.max, and never over the description's minimum), the tree text scrolls
         // inside it (ScrollRect on the box, viewport = the text area above its chain button), and the description ends
         // above it. Returns the box's canvas rect (empty when it is hidden).
-        private RectTransform _chain;
-        private RectTransform _chainView;
+        private RectTransform _chain, _chainView, _chainText, _chainButton;
+        private TMP_Text _chainTree;
+        private RectMask2D _chainMask;
+        private string _chainPrefText;
+        private float _chainPrefW = -1f, _chainPrefH;
+
+        private bool ResolveChain()
+        {
+            if (!_chain)
+            {
+                _chain = _crafting.Find(Morgott.Core.Contracts.ChainTree) as RectTransform;
+                _chainText = null;
+                _chainTree = null;
+                _chainButton = null;
+                _chainMask = null;
+            }
+            if (!_chain || !_chain.gameObject.activeInHierarchy) return false;
+            if (!_chainText) _chainText = _chain.Find("Text") as RectTransform;
+            if (_chainText && !_chainTree) _chainText.TryGetComponent(out _chainTree);
+            if (!_chainButton) _chainButton = _chain.Find(Morgott.Core.Contracts.ChainCraftButton) as RectTransform;
+            if (!_chainMask) _chain.TryGetComponent(out _chainMask);
+            return true;
+        }
+
+        private float ChainPreferredHeight()
+        {
+            if (!_chainTree || !_chainText) return 0f;
+            var txt = _chainTree.text;
+            var w = _chainText.rect.width;
+            if (ReferenceEquals(txt, _chainPrefText) && Mathf.Abs(w - _chainPrefW) < 0.5f) return _chainPrefH;
+            _chainPrefText = txt;
+            _chainPrefW = w;
+            _chainPrefH = _chainTree.preferredHeight;
+            return _chainPrefH;
+        }
+
+        // Place _chain using bottom-left anchor & pivot (Vector2.zero) matching RecipeChainsUi.DockInDetail so neither
+        // flips the other's anchor/pivot every frame.
+        private void PlaceChain(Box target)
+        {
+            var parent = _chain.parent as RectTransform;
+            if (!parent) { Geo.Place(_canvas, _chain, target); return; }
+            var cr = _canvas.rect;
+            var worldBL = _canvas.TransformPoint(new Vector3(cr.xMin + target.X, cr.yMax - target.Bottom, 0f));
+            var worldTR = _canvas.TransformPoint(new Vector3(cr.xMin + target.Right, cr.yMax - target.Y, 0f));
+            var localBL = parent.InverseTransformPoint(worldBL);
+            var localTR = parent.InverseTransformPoint(worldTR);
+            var pr = parent.rect;
+            var pos = new Vector2(localBL.x - pr.xMin, localBL.y - pr.yMin);
+            var size = new Vector2(Mathf.Max(0f, localTR.x - localBL.x), Mathf.Max(0f, localTR.y - localBL.y));
+            if (_chain.anchorMin != Vector2.zero || _chain.anchorMax != Vector2.zero) _chain.anchorMin = _chain.anchorMax = Vector2.zero;
+            if (_chain.pivot != Vector2.zero) _chain.pivot = Vector2.zero;
+            if ((_chain.anchoredPosition - pos).sqrMagnitude > 0.25f) _chain.anchoredPosition = pos;
+            if ((_chain.sizeDelta - size).sqrMagnitude > 0.25f) _chain.sizeDelta = size;
+        }
 
         private Box Chain(CraftingLayout o)
         {
-            if (!_chain) _chain = _crafting.Find(Morgott.Core.Contracts.ChainTree) as RectTransform;
-            if (!_chain || !_chain.gameObject.activeInHierarchy) return default;
+            if (!ResolveChain()) return default;
             var k = _in.Scale;
             var box = Geo.BoxOf(_canvas, _chain);
             var unit = Geo.WorldPerUnit(_canvas) / Mathf.Max(_chain.lossyScale.y, 1e-6f);
@@ -1606,8 +1799,7 @@ namespace Morgott.UI.CraftingScreen
             // above the stat table: it collapsed). Else (first frame) capped at its own height as before.
             if (!o.Chain.IsEmpty)
             {
-                // Reserved: exactly the layout's box, every frame (RecipeChainsUi re-docks and re-sizes it in UpdateRecipe).
-                Geo.Place(_canvas, _chain, o.Chain);
+                PlaceChain(o.Chain);
                 box = o.Chain;
             }
             else
@@ -1621,10 +1813,10 @@ namespace Morgott.UI.CraftingScreen
                 }
             }
             // The tree text is the scroll content: its full height (RecipeChainsUi cut it to the box it gave).
-            if (_chain.Find("Text") is RectTransform text && text.TryGetComponent<TMP_Text>(out var tree))
+            if (_chainText && _chainTree)
             {
-                var want = Mathf.Max(tree.preferredHeight, 1f);
-                if (Mathf.Abs(text.rect.height - want) > 0.5f) text.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, want);
+                var want = Mathf.Max(ChainPreferredHeight(), 1f);
+                if (Mathf.Abs(_chainText.rect.height - want) > 0.5f) _chainText.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, want);
             }
             ChainScroll(box);
             return box;
@@ -1634,53 +1826,50 @@ namespace Morgott.UI.CraftingScreen
         // (box minus text area, as RecipeChainsUi wrote both this frame) plus the text's preferred height.
         private float ChainNeed()
         {
-            if (!_chain) _chain = _crafting.Find(Morgott.Core.Contracts.ChainTree) as RectTransform;
-            if (!_chain || !_chain.gameObject.activeInHierarchy || !(_chain.Find("Text") is RectTransform text) || !text.TryGetComponent<TMP_Text>(out var tree)) return 0f;
+            if (!ResolveChain() || !_chainText || !_chainTree) return 0f;
             // Canvas units from the text's own scale (no feedback through the box sizes RecipeChainsUi and we both write);
             // chrome = RecipeChainsUi's pads above / below the text (size.craft.chain.pad, its Pad 10 x 2).
             var perUnit = Mathf.Max(Geo.WorldPerUnit(_canvas), 1e-6f);
-            var need = Mathf.Round(tree.preferredHeight * text.lossyScale.y / perUnit + ThemeTokens.GetFloat("size.craft.chain.pad", 20f) * _chain.lossyScale.y / perUnit);
+            var need = Mathf.Round(ChainPreferredHeight() * _chainText.lossyScale.y / perUnit + ThemeTokens.GetFloat("size.craft.chain.pad", 20f) * _chain.lossyScale.y / perUnit);
             return Mathf.Min(need, ThemeTokens.GetFloat("size.craft.chain.max", 150f) * _in.Scale);
         }
 
         private void ChainScroll(Box box)
         {
-            var text = _chain.Find("Text") as RectTransform;
-            if (!text) return;
+            if (!_chainText) return;
             if (!_chainView)
             {
                 _chainView = (RectTransform)new GameObject(Prefix + "ChainView", typeof(RectTransform)).transform;
                 _chainView.SetParent(_chain, false);
                 _chainView.SetAsFirstSibling();
-                if (!_chain.GetComponent<RectMask2D>()) _chain.gameObject.AddComponent<RectMask2D>();
+                if (!_chainMask) _chainMask = _chain.GetComponent<RectMask2D>() ?? _chain.gameObject.AddComponent<RectMask2D>();
                 var sr = _chain.GetComponent<ScrollRect>() ?? _chain.gameObject.AddComponent<ScrollRect>();
                 sr.horizontal = false;
                 sr.vertical = true;
                 sr.movementType = ScrollRect.MovementType.Clamped;
                 sr.inertia = false;
                 sr.viewport = _chainView;
-                sr.content = text;
+                sr.content = _chainText;
             }
             // Viewport = the text area inside the box's pads (size.craft.chain.pad, RecipeChainsUi Pad x 2), down to the chain
             // button (or the bottom pad). The clip is the box's RectMask2D inset to it: the text is the box's child, not the
             // viewport's, and a mask at the box edge drew the tree over the frame (run 20261116-155947 "x Морковь x2").
-            var button = _chain.Find(Morgott.Core.Contracts.ChainCraftButton) as RectTransform;
             var pad = ThemeTokens.GetFloat("size.craft.chain.pad", 20f) * 0.5f * _in.Scale;
             var bottom = box.Bottom - pad;
-            if (button && button.gameObject.activeSelf) bottom = Mathf.Min(bottom, Geo.BoxOf(_canvas, button).Y);
+            if (_chainButton && _chainButton.gameObject.activeSelf) bottom = Mathf.Min(bottom, Geo.BoxOf(_canvas, _chainButton).Y);
             var view = new Box(box.X, box.Y + pad, box.W, Mathf.Max(1f, bottom - box.Y - pad));
             // Whole lines only (no half line at the edge, run 20261116-163644): the tree's line pitch from its own text.
-            if (text.TryGetComponent<TMP_Text>(out var tree) && tree.textInfo != null && tree.textInfo.lineCount > 0)
+            if (_chainTree && _chainTree.textInfo != null && _chainTree.textInfo.lineCount > 0)
             {
-                var line = tree.preferredHeight / tree.textInfo.lineCount * text.lossyScale.y / Mathf.Max(Geo.WorldPerUnit(_canvas), 1e-6f);
+                var line = ChainPreferredHeight() / _chainTree.textInfo.lineCount * _chainText.lossyScale.y / Mathf.Max(Geo.WorldPerUnit(_canvas), 1e-6f);
                 if (line > 1f && view.H >= line) view = new Box(view.X, view.Y, view.W, Mathf.Floor(view.H / line + 0.01f) * line);
             }
             Geo.Place(_canvas, _chainView, view);
-            if (_chain.TryGetComponent<RectMask2D>(out var mask))
+            if (_chainMask)
             {
                 var unit = Geo.WorldPerUnit(_canvas) / Mathf.Max(_chain.lossyScale.y, 1e-6f);
                 var clip = new Vector4(0f, (box.Bottom - view.Bottom) * unit, 0f, (view.Y - box.Y) * unit);
-                if ((mask.padding - clip).sqrMagnitude > 0.01f) mask.padding = clip;
+                if ((_chainMask.padding - clip).sqrMagnitude > 0.01f) _chainMask.padding = clip;
             }
         }
 
@@ -1886,7 +2075,7 @@ namespace Morgott.UI.CraftingScreen
         // Requirement stock (CraftingMath.Stock). ValheimPlus' SetupRequirement replacement (CraftFromChest: counts nearby
         // chests) writes "have/need" and overwrites res_amount.color / fontSize every frame; vanilla overwrites color too.
         // Called right after SetupRequirement and from RequirementGrid so color and size stay steady with zero flicker.
-        private void SocketState(GameObject cell)
+        private void SocketState(GameObject cell, AmountGuard guard = default)
         {
             var player = Player.m_localPlayer;
             if (!player || !_cellReq.TryGetValue(cell, out var req)) return;
@@ -1903,9 +2092,31 @@ namespace Morgott.UI.CraftingScreen
             }
             var enough = have >= need || ZoneSystem.instance && ZoneSystem.instance.GetGlobalKey(GlobalKeys.NoCraftCost);
             var stock = CraftingMath.StockOf(enough, !enough && CellChain(player, req.Name, need - have, req.Multi));
-            StatText(text, TextAlignmentOptions.Center, AmountSize(text));
-            var want = ThemeTokens.GetColor(CraftingMath.CellTextColor(stock), text.color);
-            if (text.color != want) text.color = want;
+            var wantSize = AmountSize(text);
+            var wantColor = ThemeTokens.GetColor(CraftingMath.CellTextColor(stock), text.color);
+            // If ValheimPlus' SetupRequirement prefix overwrote fontSize/color on an unchanged cell, restore the pre-call
+            // TMP fields directly and cancel the redundant CanvasUpdateRegistry rebuild instead of ping-ponging every frame.
+            if (guard.Text == text && !guard.WasDirty &&
+                string.Equals(text.text, guard.String, StringComparison.Ordinal) &&
+                Mathf.Abs(guard.Size - wantSize) <= 0.1f && guard.Color == wantColor &&
+                text.alignment == TextAlignmentOptions.Center &&
+                text.textWrappingMode == TextWrappingModes.NoWrap &&
+                text.overflowMode == TextOverflowModes.Overflow && !text.enableAutoSizing)
+            {
+                text.m_fontSize = guard.Size;
+                text.m_fontSizeBase = guard.Size;
+                text.m_fontColor = guard.Color;
+                text.m_havePropertiesChanged = false;
+                text.m_isLayoutDirty = false;
+                text.m_isPreferredWidthDirty = guard.PrefWDirty;
+                text.m_isPreferredHeightDirty = guard.PrefHDirty;
+                CanvasUpdateRegistry.UnRegisterCanvasElementForRebuild(text);
+            }
+            else
+            {
+                StatText(text, TextAlignmentOptions.Center, wantSize);
+                if (text.color != wantColor) text.color = wantColor;
+            }
             if (CellShown(cell) == stock) return;
             _cellShown[cell] = stock;
             if (!cell.TryGetComponent<Image>(out var socket)) return;

@@ -67,7 +67,7 @@ namespace Morgott.UI.MapScreen
             var mapRect = mapImg ? mapImg.rectTransform.rect : default;
             var zoom = large ? _map.LargeZoom : _map.SmallZoom;
             var offset = _map.m_mapOffset;
-            var pinsVer = PinsVersion;
+            var pinsVer = PinLayoutVersion;
             var filterVer = _customFilterVersion;
             var themeRev = ThemeTokens.Revision;
             var pinCount = pins.Count;

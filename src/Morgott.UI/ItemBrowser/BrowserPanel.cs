@@ -246,6 +246,7 @@ namespace Morgott.UI.ItemBrowser
             Browser.EnsureReady();
             _resultsGen = -1; // known sets may have grown since the last open
             _dirty = true;
+            if (storage) StoreTick(); // populate stock immediately on tab click (StoreTick skips Stock while closed)
             Enforce();
         }
 

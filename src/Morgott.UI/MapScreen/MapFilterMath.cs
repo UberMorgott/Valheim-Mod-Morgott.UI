@@ -339,17 +339,6 @@ namespace Morgott.UI.MapScreen
 
         private static bool Seen(BitArray explored, BitArray others, int i) => explored[i] || others[i];
 
-        // Contour id of a texel: a land texel whose four neighbours are all one other land id takes that id (a lone
-        // 12 m speck draws no tiny diamond).
-        private static byte ContourId(byte[] ids, int size, int x, int y)
-        {
-            var i = y * size + x;
-            var id = ids[i];
-            if (id == 0 || x <= 0 || y <= 0 || x >= size - 1 || y >= size - 1) return id;
-            var n = ids[i - 1];
-            return n != 0 && n != id && ids[i + 1] == n && ids[i - size] == n && ids[i + size] == n ? n : id;
-        }
-
         // Marching squares over the texel-centre grid inside the window [x0, x1) x [y0, y1): each 2x2 cell of texel
         // centres puts a line point on every cell edge whose two texels are explored land of different contour ids
         // (never against ocean - coasts are the fill ramp - and never against fog). Two points: one segment between them
@@ -363,37 +352,217 @@ namespace Morgott.UI.MapScreen
             y0 = Mathf.Clamp(y0, 0, size - 1);
             x1 = Mathf.Clamp(x1, x0, size - 1);
             y1 = Mathf.Clamp(y1, y0, size - 1);
-            var px = new float[4];
-            var py = new float[4];
+            var cols = x1 - x0 + 1;
+            if (cols <= 1 || y1 <= y0) return true;
+            var rowA = new byte[cols];
+            var rowB = new byte[cols];
+            FillContourRow(ids, size, explored, others, x0, cols, y0, rowA);
             for (var cy = y0; cy < y1; cy++)
-                for (var cx = x0; cx < x1; cx++)
-                {
-                    // Corners: a = (cx, cy), b = (cx + 1, cy), c = (cx + 1, cy + 1), d = (cx, cy + 1).
-                    var a = Contour(ids, size, explored, others, cx, cy);
-                    var b = Contour(ids, size, explored, others, cx + 1, cy);
-                    var c = Contour(ids, size, explored, others, cx + 1, cy + 1);
-                    var d = Contour(ids, size, explored, others, cx, cy + 1);
-                    var n = 0;
-                    byte colour = 0;
-                    // Edge midpoints in lattice units (texel centre = x + 0.5).
-                    if (Cross(a, b, ref colour)) { px[n] = cx + 1f; py[n++] = cy + 0.5f; }
-                    if (Cross(b, c, ref colour)) { px[n] = cx + 1.5f; py[n++] = cy + 1f; }
-                    if (Cross(c, d, ref colour)) { px[n] = cx + 1f; py[n++] = cy + 1.5f; }
-                    if (Cross(d, a, ref colour)) { px[n] = cx + 0.5f; py[n++] = cy + 1f; }
-                    if (n == 2)
-                    {
-                        if (!Add(into, max, px[0], py[0], px[1], py[1], colour)) return false;
-                    }
-                    else
-                        for (var k = 0; k < n; k++)
-                            if (!Add(into, max, px[k], py[k], cx + 1f, cy + 1f, colour)) return false;
-                }
+            {
+                FillContourRow(ids, size, explored, others, x0, cols, cy + 1, rowB);
+                if (!EmitRow(rowA, rowB, x0, cy, x1 - x0, max, into)) return false;
+                var tmp = rowA; rowA = rowB; rowB = tmp;
+            }
             return true;
         }
 
-        // Contour id of an explored texel, 0 for ocean or unexplored.
-        private static byte Contour(byte[] ids, int size, BitArray explored, BitArray others, int x, int y) =>
-            Seen(explored, others, y * size + x) ? ContourId(ids, size, x, y) : (byte)0;
+        // Fast thread-safe overload operating on int[] word snapshots of BitArray (BitArray.CopyTo(int[], 0)).
+        // Uses a 2-row rolling contour cache so ContourId is evaluated once per texel instead of 4x.
+        public static bool Segments(byte[] ids, int size, int[] exploredWords, int[] othersWords, int x0, int y0, int x1, int y1, int max, System.Collections.Generic.List<Segment> into)
+        {
+            into.Clear();
+            x0 = Mathf.Clamp(x0, 0, size - 1);
+            y0 = Mathf.Clamp(y0, 0, size - 1);
+            x1 = Mathf.Clamp(x1, x0, size - 1);
+            y1 = Mathf.Clamp(y1, y0, size - 1);
+            var cols = x1 - x0 + 1;
+            if (cols <= 1 || y1 <= y0) return true;
+            var rowA = new byte[cols];
+            var rowB = new byte[cols];
+            FillContourRowWords(ids, size, exploredWords, othersWords, x0, cols, y0, rowA);
+            for (var cy = y0; cy < y1; cy++)
+            {
+                FillContourRowWords(ids, size, exploredWords, othersWords, x0, cols, cy + 1, rowB);
+                if (!EmitRow(rowA, rowB, x0, cy, x1 - x0, max, into)) return false;
+                var tmp = rowA; rowA = rowB; rowB = tmp;
+            }
+            return true;
+        }
+
+        private static void FillContourRow(byte[] ids, int size, BitArray explored, BitArray others, int x0, int cols, int y, byte[] dst)
+        {
+            var rowBase = y * size;
+            var interiorY = y > 0 && y < size - 1;
+            for (var k = 0; k < cols; k++)
+            {
+                var x = x0 + k;
+                var i = rowBase + x;
+                if (!explored[i] && !others[i]) { dst[k] = 0; continue; }
+                var id = ids[i];
+                if (id == 0 || !interiorY || x <= 0 || x >= size - 1) { dst[k] = id; continue; }
+                var n = ids[i - 1];
+                dst[k] = n != 0 && n != id && ids[i + 1] == n && ids[i - size] == n && ids[i + size] == n ? n : id;
+            }
+        }
+
+        private static void FillContourRowWords(byte[] ids, int size, int[] exploredWords, int[] othersWords, int x0, int cols, int y, byte[] dst)
+        {
+            var rowBase = y * size;
+            var interiorY = y > 0 && y < size - 1;
+            for (var k = 0; k < cols; k++)
+            {
+                var x = x0 + k;
+                var i = rowBase + x;
+                var word = i >> 5;
+                if ((((exploredWords[word] | othersWords[word]) >> (i & 31)) & 1) == 0) { dst[k] = 0; continue; }
+                var id = ids[i];
+                if (id == 0 || !interiorY || x <= 0 || x >= size - 1) { dst[k] = id; continue; }
+                var n = ids[i - 1];
+                dst[k] = n != 0 && n != id && ids[i + 1] == n && ids[i - size] == n && ids[i + size] == n ? n : id;
+            }
+        }
+
+        private static bool EmitRow(byte[] rowA, byte[] rowB, int x0, int cy, int cellCols, int max, System.Collections.Generic.List<Segment> into)
+        {
+            for (var k = 0; k < cellCols; k++)
+            {
+                // Corners: a = (cx, cy), b = (cx + 1, cy), c = (cx + 1, cy + 1), d = (cx, cy + 1).
+                var a = rowA[k];
+                var b = rowA[k + 1];
+                var c = rowB[k + 1];
+                var d = rowB[k];
+                if (a == b && b == c && c == d) continue; // fast-path uniform cell (majority of the map)
+                var cx = x0 + k;
+                float px0 = 0f, py0 = 0f, px1 = 0f, py1 = 0f, px2 = 0f, py2 = 0f, px3 = 0f, py3 = 0f;
+                var n = 0;
+                byte colour = 0;
+                if (Cross(a, b, ref colour)) { px0 = cx + 1f; py0 = cy + 0.5f; n = 1; }
+                if (Cross(b, c, ref colour))
+                {
+                    if (n == 0) { px0 = cx + 1.5f; py0 = cy + 1f; }
+                    else { px1 = cx + 1.5f; py1 = cy + 1f; }
+                    n++;
+                }
+                if (Cross(c, d, ref colour))
+                {
+                    if (n == 0) { px0 = cx + 1f; py0 = cy + 1.5f; }
+                    else if (n == 1) { px1 = cx + 1f; py1 = cy + 1.5f; }
+                    else { px2 = cx + 1f; py2 = cy + 1.5f; }
+                    n++;
+                }
+                if (Cross(d, a, ref colour))
+                {
+                    if (n == 0) { px0 = cx + 0.5f; py0 = cy + 1f; }
+                    else if (n == 1) { px1 = cx + 0.5f; py1 = cy + 1f; }
+                    else if (n == 2) { px2 = cx + 0.5f; py2 = cy + 1f; }
+                    else { px3 = cx + 0.5f; py3 = cy + 1f; }
+                    n++;
+                }
+                if (n == 0) continue;
+                if (n == 2)
+                {
+                    if (!Add(into, max, px0, py0, px1, py1, colour)) return false;
+                }
+                else
+                {
+                    var mx = cx + 1f;
+                    var my = cy + 1f;
+                    if (!Add(into, max, px0, py0, mx, my, colour)) return false;
+                    if (n >= 2 && !Add(into, max, px1, py1, mx, my, colour)) return false;
+                    if (n >= 3 && !Add(into, max, px2, py2, mx, my, colour)) return false;
+                    if (n >= 4 && !Add(into, max, px3, py3, mx, my, colour)) return false;
+                }
+            }
+            return true;
+        }
+
+        // Spatial 64-texel tile index over marching-squares segments (flat CSR layout: TileStarts + Binned).
+        // Each segment is stored once in the tile of its (minX, minY) anchor, and MaxSpanX/MaxSpanY pad the lower query
+        // bound so any segment overlapping [visX0..visX1] x [visY0..visY1] is visited exactly once without duplicates.
+        public sealed class SegmentGrid
+        {
+            public const int TileShift = 6;
+            public const int TileSize = 1 << TileShift;
+
+            public int BaseTx, BaseTy, TilesX, TilesY, Count;
+            public float MaxSpanX, MaxSpanY;
+            public int[] TileStarts = Array.Empty<int>();
+            public Segment[] Binned = Array.Empty<Segment>();
+
+            public void Clear()
+            {
+                Count = 0;
+                TilesX = TilesY = 0;
+                MaxSpanX = MaxSpanY = 0f;
+            }
+
+            public void Build(System.Collections.Generic.List<Segment> segs)
+            {
+                var n = segs.Count;
+                Count = n;
+                if (n == 0) { TilesX = TilesY = 0; MaxSpanX = MaxSpanY = 0f; return; }
+                int minTx = int.MaxValue, minTy = int.MaxValue, maxTx = int.MinValue, maxTy = int.MinValue;
+                float maxSpanX = 0f, maxSpanY = 0f;
+                for (var i = 0; i < n; i++)
+                {
+                    var s = segs[i];
+                    var ax = s.X0 <= s.X1 ? s.X0 : s.X1;
+                    var ay = s.Y0 <= s.Y1 ? s.Y0 : s.Y1;
+                    var spanX = Math.Abs(s.X1 - s.X0);
+                    var spanY = Math.Abs(s.Y1 - s.Y0);
+                    if (spanX > maxSpanX) maxSpanX = spanX;
+                    if (spanY > maxSpanY) maxSpanY = spanY;
+                    var tx = (int)Math.Floor(ax) >> TileShift;
+                    var ty = (int)Math.Floor(ay) >> TileShift;
+                    if (tx < minTx) minTx = tx;
+                    if (tx > maxTx) maxTx = tx;
+                    if (ty < minTy) minTy = ty;
+                    if (ty > maxTy) maxTy = ty;
+                }
+                BaseTx = minTx;
+                BaseTy = minTy;
+                TilesX = maxTx - minTx + 1;
+                TilesY = maxTy - minTy + 1;
+                MaxSpanX = maxSpanX;
+                MaxSpanY = maxSpanY;
+                var tileCount = TilesX * TilesY;
+                if (TileStarts.Length < tileCount + 1) TileStarts = new int[tileCount + 1];
+                Array.Clear(TileStarts, 0, tileCount + 1);
+                if (Binned.Length < n) Binned = new Segment[n];
+                for (var i = 0; i < n; i++)
+                {
+                    var s = segs[i];
+                    var tx = ((int)Math.Floor(s.X0 <= s.X1 ? s.X0 : s.X1) >> TileShift) - BaseTx;
+                    var ty = ((int)Math.Floor(s.Y0 <= s.Y1 ? s.Y0 : s.Y1) >> TileShift) - BaseTy;
+                    TileStarts[ty * TilesX + tx + 1]++;
+                }
+                for (var t = 1; t <= tileCount; t++) TileStarts[t] += TileStarts[t - 1];
+                var write = new int[tileCount];
+                Array.Copy(TileStarts, 0, write, 0, tileCount);
+                for (var i = 0; i < n; i++)
+                {
+                    var s = segs[i];
+                    var tx = ((int)Math.Floor(s.X0 <= s.X1 ? s.X0 : s.X1) >> TileShift) - BaseTx;
+                    var ty = ((int)Math.Floor(s.Y0 <= s.Y1 ? s.Y0 : s.Y1) >> TileShift) - BaseTy;
+                    var idx = ty * TilesX + tx;
+                    Binned[write[idx]++] = s;
+                }
+            }
+
+            public bool TileRange(float visX0, float visY0, float visX1, float visY1, out int tx0, out int ty0, out int tx1, out int ty1)
+            {
+                if (Count == 0 || TilesX <= 0 || TilesY <= 0) { tx0 = ty0 = 0; tx1 = ty1 = -1; return false; }
+                tx0 = ((int)Math.Floor(visX0 - MaxSpanX) >> TileShift) - BaseTx;
+                ty0 = ((int)Math.Floor(visY0 - MaxSpanY) >> TileShift) - BaseTy;
+                tx1 = ((int)Math.Floor(visX1) >> TileShift) - BaseTx;
+                ty1 = ((int)Math.Floor(visY1) >> TileShift) - BaseTy;
+                if (tx0 < 0) tx0 = 0;
+                if (ty0 < 0) ty0 = 0;
+                if (tx1 >= TilesX) tx1 = TilesX - 1;
+                if (ty1 >= TilesY) ty1 = TilesY - 1;
+                return tx0 <= tx1 && ty0 <= ty1;
+            }
+        }
 
         private static bool Cross(byte p, byte q, ref byte colour)
         {
@@ -447,6 +616,12 @@ namespace Morgott.UI.MapScreen
 
         // Screen pixels one map texel spans: map image width on screen / texels the uv window shows.
         public static float TexelPixels(float imageScreenWidth, float uvWidth, int size) => uvWidth > 0f && size > 0 ? imageScreenWidth / (uvWidth * size) : 0f;
+
+        // True only when the published border-line window fully contains the viewport [vx, vx + vw] x [vy, vy + vh];
+        // partial overlap must fall back to the outlined texture so biome borders never vanish outside the old window.
+        public static bool CoversViewport(RectInt window, int vx, int vy, int vw, int vh) =>
+            window.width > 0 && window.height > 0 && vw > 0 && vh > 0
+            && vx >= window.xMin && vy >= window.yMin && vx + vw <= window.xMax && vy + vh <= window.yMax;
         // World position of a grid pixel centre, as Minimap.GenerateWorldMap samples it (Minimap.cs:1958-1964).
         public static float WorldCoord(int pixel, int size, float pixelSize) => (pixel - size / 2) * pixelSize + pixelSize / 2f;
 

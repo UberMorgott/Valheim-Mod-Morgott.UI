@@ -135,8 +135,13 @@ namespace Morgott.UI.InfoScreens
                 if (g.enabled) inside.Add(g);
             if (inside.Count == 0) inside.Add(gameObject.AddComponent<UIGroupHandler>());
             var top = int.MinValue;
-            foreach (var g in FindObjectsByType<UIGroupHandler>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            // UIGroupHandler.m_groups is the exact active registry IsHighestPriority checks (avoids 20+ ms scene scan).
+            var groups = UIGroupHandler.m_groups;
+            for (var i = 0; i < groups.Count; i++)
+            {
+                var g = groups[i];
                 if (g && !g.transform.IsChildOf(transform)) top = Mathf.Max(top, g.m_groupPriority);
+            }
             var min = int.MaxValue;
             _group = null;
             foreach (var g in inside)

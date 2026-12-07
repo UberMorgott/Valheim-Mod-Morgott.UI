@@ -64,6 +64,22 @@ namespace Morgott.UI.Restyle
         private int _styled = -1;
         private float _stretch, _iconShare, _auxShare;
         private bool _hasIcon;
+        private bool _arrangeDirty = true;
+        private Canvas _cachedCanvas;
+        private Transform _cachedCanvasParent;
+        private string _natText;
+        private TMP_FontAsset _natFont;
+        private float _natSize = -1f, _natVal;
+        private int _natRev = -1;
+        private Rect _arrRect;
+        private Vector3 _arrPos, _arrScale, _arrParentScale, _arrWinPos, _arrFramePos;
+        private Rect _arrFrameRect;
+        private string _arrTitle;
+        private TMP_FontAsset _arrFont;
+        private float _arrSkinScale = -1f, _arrHeightScale = -1f, _arrAuxShare = -1f;
+        private int _arrRev = -1, _arrPlinth = -1, _arrMoveRev = -1, _arrDecorCount = -1, _arrOrnCount = -1;
+        private bool _arrHasIcon, _arrClearsKnots;
+        private Button _arrClose;
 
         public string TitleText => Title ? Title.text : "";
 
@@ -193,8 +209,8 @@ namespace Morgott.UI.Restyle
             else
             {
                 // Localized once per key / language (Refresh runs every frame).
-                var lang = Localization.instance != null ? Localization.instance.GetSelectedLanguage() : null;
-                if (_staticKey != _static || !ReferenceEquals(lang, _staticLang))
+                var lang = Words.Language;
+                if (_staticKey != _static || !string.Equals(lang, _staticLang, System.StringComparison.Ordinal))
                 {
                     _staticKey = _static;
                     _staticLang = lang;
@@ -210,7 +226,11 @@ namespace Morgott.UI.Restyle
                 _lastShown = WindowHeaderMath.Title(raw, _fallback);
             }
             var shown = _lastShown;
-            if (Title.text != shown) Title.text = shown;
+            if (Title.text != shown)
+            {
+                Title.text = shown;
+                _arrangeDirty = true;
+            }
             if (_source && _source.enabled) _source.enabled = false;
         }
 
@@ -301,6 +321,7 @@ namespace Morgott.UI.Restyle
             _hasIcon = false;
             _iconShare = 0f;
             _auxShare = Mathf.Max(0f, auxShare);
+            _arrangeDirty = true;
             StretchLayout();
         }
 
@@ -308,22 +329,79 @@ namespace Morgott.UI.Restyle
         // IconShare of the height tall): empty before the first layout or without an aux slot.
         public Rect AuxLocal { get; private set; }
 
+        private Canvas CachedCanvas()
+        {
+            var p = transform.parent;
+            if (!_cachedCanvas || _cachedCanvasParent != p)
+            {
+                _cachedCanvasParent = p;
+                _cachedCanvas = GetComponentInParent<Canvas>();
+            }
+            return _cachedCanvas;
+        }
+
         private void StretchLayout()
         {
             var rt = (RectTransform)transform;
             var parent = rt.parent;
-            var canvas = GetComponentInParent<Canvas>();
+            var canvas = CachedCanvas();
             var root = canvas ? canvas.rootCanvas.transform : null;
-            var k = root && parent && Mathf.Abs(parent.lossyScale.y) > 1e-6f ? root.lossyScale.y / parent.lossyScale.y : 1f;
-            var h = WindowHeaderMath.HeaderHeight(ThemeTokens.GetFloat("size.win.header", 40f), Responsive.ResponsiveContext.SkinScale) * k * HeightScale;
+            var parentScale = parent ? parent.lossyScale : Vector3.one;
+            var k = root && parent && Mathf.Abs(parentScale.y) > 1e-6f ? root.lossyScale.y / parentScale.y : 1f;
+            var skinScale = Responsive.ResponsiveContext.SkinScale;
+            var rev = ThemeTokens.Revision;
+            var h = WindowHeaderMath.HeaderHeight(ThemeTokens.GetFloat("size.win.header", 40f), skinScale) * k * HeightScale;
             var min = new Vector2(0f, 1f);
-            if (rt.anchorMin != min) rt.anchorMin = min;
-            if (rt.anchorMax != Vector2.one) rt.anchorMax = Vector2.one;
+            if (rt.anchorMin != min) { rt.anchorMin = min; _arrangeDirty = true; }
+            if (rt.anchorMax != Vector2.one) { rt.anchorMax = Vector2.one; _arrangeDirty = true; }
             var pivot = new Vector2(0.5f, 1f);
-            if (rt.pivot != pivot) rt.pivot = pivot;
+            if (rt.pivot != pivot) { rt.pivot = pivot; _arrangeDirty = true; }
             var offMin = new Vector2(0f, -h);
-            if ((rt.offsetMin - offMin).sqrMagnitude > 0.01f) rt.offsetMin = offMin;
-            if (rt.offsetMax != Vector2.zero) rt.offsetMax = Vector2.zero;
+            if ((rt.offsetMin - offMin).sqrMagnitude > 0.01f) { rt.offsetMin = offMin; _arrangeDirty = true; }
+            if (rt.offsetMax != Vector2.zero) { rt.offsetMax = Vector2.zero; _arrangeDirty = true; }
+
+            var r = rt.rect;
+            var pos = rt.position;
+            var scale = rt.lossyScale;
+            var winPos = Window ? Window.position : Vector3.zero;
+            var frameImg = Frame ? Frame.Frame : null;
+            var frameRect = frameImg ? frameImg.rectTransform.rect : default;
+            var framePos = frameImg ? frameImg.rectTransform.position : Vector3.zero;
+            var title = Title ? Title.text : null;
+            var font = Title ? Title.font : null;
+            var decorCount = PanelDecor.All.Count;
+            var ornCount = FrameOrnament.All.Count;
+            var moveRev = WindowMove.Revision;
+            if (!_arrangeDirty && r == _arrRect && pos == _arrPos && scale == _arrScale && parentScale == _arrParentScale
+                && winPos == _arrWinPos && frameRect == _arrFrameRect && framePos == _arrFramePos
+                && string.Equals(title, _arrTitle, System.StringComparison.Ordinal) && font == _arrFont
+                && Mathf.Approximately(skinScale, _arrSkinScale) && Mathf.Approximately(HeightScale, _arrHeightScale)
+                && Mathf.Approximately(_auxShare, _arrAuxShare) && rev == _arrRev && PlinthCells == _arrPlinth
+                && moveRev == _arrMoveRev && decorCount == _arrDecorCount && ornCount == _arrOrnCount
+                && _hasIcon == _arrHasIcon && TitleClearsKnots == _arrClearsKnots && CloseButton == _arrClose)
+                return;
+
+            _arrangeDirty = false;
+            _arrRect = r;
+            _arrPos = pos;
+            _arrScale = scale;
+            _arrParentScale = parentScale;
+            _arrWinPos = winPos;
+            _arrFrameRect = frameRect;
+            _arrFramePos = framePos;
+            _arrTitle = title;
+            _arrFont = font;
+            _arrSkinScale = skinScale;
+            _arrHeightScale = HeightScale;
+            _arrAuxShare = _auxShare;
+            _arrRev = rev;
+            _arrPlinth = PlinthCells;
+            _arrMoveRev = moveRev;
+            _arrDecorCount = decorCount;
+            _arrOrnCount = ornCount;
+            _arrHasIcon = _hasIcon;
+            _arrClearsKnots = TitleClearsKnots;
+            _arrClose = CloseButton;
             Arrange();
             PlaceClose(rt);
         }
@@ -422,8 +500,23 @@ namespace Morgott.UI.Restyle
             _keepR = fr;
             if (!string.IsNullOrEmpty(Title.text))
             {
-                var at = Title.fontSize > 0.5f ? Title.fontSize : fontSize;
-                var natural = Title.GetPreferredValues(Title.text, 100000f, 100000f).x * fontSize / at;
+                var ttext = Title.text;
+                var rev = ThemeTokens.Revision;
+                float natural;
+                if (_natRev == rev && _natFont == Title.font && Mathf.Approximately(_natSize, fontSize) && string.Equals(_natText, ttext, System.StringComparison.Ordinal))
+                {
+                    natural = _natVal;
+                }
+                else
+                {
+                    var at = Title.fontSize > 0.5f ? Title.fontSize : fontSize;
+                    natural = Title.GetPreferredValues(ttext, 100000f, 100000f).x * fontSize / at;
+                    _natRev = rev;
+                    _natFont = Title.font;
+                    _natSize = fontSize;
+                    _natText = ttext;
+                    _natVal = natural;
+                }
                 _natural = natural;
                 // The plinth side is slotted: its reserve never gives way (the title must not run into the plinth).
                 WindowHeaderMath.FreeEmptySide(r.width, r.height, pl, pr, _hasIcon, _auxShare > 0f || !plinth.IsEmpty, natural, ref tl, ref tr);
@@ -461,7 +554,8 @@ namespace Morgott.UI.Restyle
 
         public RuneWindowHeader Actions(int count)
         {
-            PlinthCells = Mathf.Max(0, count);
+            var next = Mathf.Max(0, count);
+            if (PlinthCells != next) { PlinthCells = next; _arrangeDirty = true; }
             return this;
         }
 
@@ -705,6 +799,7 @@ namespace Morgott.UI.Restyle
 
         private void OnEnable()
         {
+            _arrangeDirty = true;
             if (_face && !_face.gameObject.activeSelf) _face.gameObject.SetActive(true);
         }
 

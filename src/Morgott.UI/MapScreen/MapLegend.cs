@@ -118,6 +118,45 @@ namespace Morgott.UI.MapScreen
         private int _typesCount = -1;
         private int _appliedTypesLen = -1, _appliedIconsCount = -1;
         private bool _applyingFilters;
+        private readonly Dictionary<Minimap.PinType, Sprite> _pinSprites = new Dictionary<Minimap.PinType, Sprite>();
+        private int _pinSpritesCount = -1;
+        private int _entriesStamp = int.MinValue;
+        private bool _legendDirty = true;
+        private int _lastLegendKey;
+        private bool _keyHintsOn = true;
+        private float _keyHintsAt = -1f;
+        private bool _anyPlayerHidden;
+
+        internal void OnLargeMapOpened()
+        {
+            _legendDirty = true;
+            _keyHintsAt = -1f;
+        }
+
+        private Sprite PinSprite(Minimap.PinType type)
+        {
+            var icons = _map ? _map.m_icons : null;
+            if (icons == null) return null;
+            if (_pinSpritesCount != icons.Count)
+            {
+                _pinSpritesCount = icons.Count;
+                _pinSprites.Clear();
+                for (var i = 0; i < icons.Count; i++)
+                    if (!_pinSprites.ContainsKey(icons[i].m_name)) _pinSprites[icons[i].m_name] = icons[i].m_icon;
+            }
+            return _pinSprites.TryGetValue(type, out var spr) ? spr : null;
+        }
+
+        private bool KeyHintsOn()
+        {
+            var now = Time.unscaledTime;
+            if (_keyHintsAt < 0f || now >= _keyHintsAt)
+            {
+                _keyHintsAt = now + 0.5f;
+                _keyHintsOn = PlatformPrefs.GetInt("KeyHints", 1) == 1;
+            }
+            return _keyHintsOn;
+        }
 
         // Harness: МЕТКИ rows in list order (FilterRow key or the mod button name), first shown row, rows in the window.
         public IReadOnlyList<string> FilterKeys
@@ -157,6 +196,7 @@ namespace Morgott.UI.MapScreen
                 if (_dragLegendTarget == 2) _firstPlayer += steps;
                 else if (_dragLegendTarget == 1) _firstCustomRow += steps;
                 else _firstRow += steps;
+                _legendDirty = true;
             };
             var headerSize = ThemeTokens.GetFloat("size.map.legend.header", 21f);
             _pinsHeader = _art.Text("PinsHeader", _rows, "font.display", "color.text.header", headerSize, TextAlignmentOptions.Center);
@@ -172,6 +212,7 @@ namespace Morgott.UI.MapScreen
                 var es = EventSystem.current;
                 if (es && es.currentSelectedGameObject == _customHeaderBtn.gameObject) es.SetSelectedGameObject(null);
                 _customPinsExpanded = !_customPinsExpanded;
+                _legendDirty = true;
             });
             _customHeader = _art.Text("CustomPinsHeader", customHeaderHit.transform, "font.display", "color.text.header", headerSize, TextAlignmentOptions.Center);
             Stretch(_customHeader.rectTransform);
@@ -352,6 +393,7 @@ namespace Morgott.UI.MapScreen
                 _appliedTypesLen = visible.Length;
                 _appliedIconsCount = _map.m_selectedIcons.Count;
                 if (changed) _map.m_pinUpdateRequired = true;
+                _legendDirty = true;
                 foreach (var pair in _map.m_selectedIcons)
                     if (pair.Value && pair.Value.transform.parent && pair.Value.transform.parent.TryGetComponent<Image>(out var img))
                     {
@@ -400,6 +442,7 @@ namespace Morgott.UI.MapScreen
         internal void OnVanillaToggle(Minimap.PinType type)
         {
             if (!_map || _applyingFilters) return;
+            _legendDirty = true;
             var visible = _map.m_visibleIconTypes;
             var hasPatcher = HasPatcher;
             foreach (var row in MapFilterMath.Rows)
@@ -423,18 +466,25 @@ namespace Morgott.UI.MapScreen
         // ---------------------------------------------------------------- mod filter names
 
         private static readonly List<Button> ButtonScratch = new List<Button>(16);
-        // Mod button labels per button (reflection over Epic Loot fields, name string work): computed once per button
-        // and language, not per frame (perf audit B2: the open map allocated ~2 KB per frame).
-        // Re-read every RefreshFrames (a mod may set its tooltip / filter fields after the map first opened).
-        private readonly Dictionary<Button, KeyValuePair<string, int>> _modNames = new Dictionary<Button, KeyValuePair<string, int>>();
-        private const int RefreshFrames = 120;
+        private struct ModNameCache
+        {
+            public string Label, TipText, Lang;
+        }
+        // Mod button labels per button: computed once per button, tooltip text, and language (no periodic scene rescans).
+        private readonly Dictionary<Button, ModNameCache> _modNames = new Dictionary<Button, ModNameCache>();
 
         private string CachedModName(Button b)
         {
-            if (_modNames.TryGetValue(b, out var cached) && Time.frameCount - cached.Value < RefreshFrames) return cached.Key;
+            var tip = b.GetComponent<UITooltip>();
+            var tipText = tip ? tip.m_text : null;
+            var lang = Words.Language;
+            if (_modNames.TryGetValue(b, out var cached) &&
+                string.Equals(cached.TipText, tipText, System.StringComparison.Ordinal) &&
+                string.Equals(cached.Lang, lang, System.StringComparison.Ordinal))
+                return cached.Label;
             if (_modNames.Count >= 128) _modNames.Clear(); // buttons are rebuilt by their mods now and then
             var label = ModName(b);
-            _modNames[b] = new KeyValuePair<string, int>(label, Time.frameCount);
+            _modNames[b] = new ModNameCache { Label = label, TipText = tipText, Lang = lang };
             return label;
         }
 
@@ -462,10 +512,40 @@ namespace Morgott.UI.MapScreen
         // $mod_epicloot_merchant_bounties / $mod_epicloot_merchant_treasuremaps): untitled buttons, named here
         // with Epic Loot's own localized section names and persisted under stable [Map Filters] keys.
         private static System.Collections.Generic.List<(System.Reflection.FieldInfo Field, string Token, string ConfigKey)> _elFilters;
+        private static readonly Dictionary<System.Type, UnityEngine.Object> _elOwners = new Dictionary<System.Type, UnityEngine.Object>();
+        private static readonly Dictionary<Button, (string Key, string Token)> _elButtonCache = new Dictionary<Button, (string, string)>();
+
+        private static void ClearStaticLegendCaches()
+        {
+            _elOwners.Clear();
+            _elButtonCache.Clear();
+        }
+
+        private static UnityEngine.Object FindEpicLootOwner(System.Type t)
+        {
+            if (_elOwners.TryGetValue(t, out var cached) && cached) return cached;
+            UnityEngine.Object found = null;
+            var map = Instance ? Instance._map : Minimap.instance;
+            if (map)
+                found = map.GetComponent(t) ?? (UnityEngine.Object)map.GetComponentInChildren(t, true) ?? map.GetComponentInParent(t, true);
+            if (!found)
+            {
+                var all = UnityEngine.Object.FindObjectsByType(t, FindObjectsInactive.Include, FindObjectsSortMode.None);
+                if (all != null && all.Length > 0) found = all[0];
+            }
+            if (found) _elOwners[t] = found;
+            return found;
+        }
 
         private static string EpicLootFilter(Button b, out string labelToken)
         {
             labelToken = null;
+            if (!b) return null;
+            if (_elButtonCache.TryGetValue(b, out var hitCached))
+            {
+                labelToken = hitCached.Token;
+                return hitCached.Key;
+            }
             if (_elFilters == null)
             {
                 _elFilters = new System.Collections.Generic.List<(System.Reflection.FieldInfo, string, string)>();
@@ -487,6 +567,7 @@ namespace Morgott.UI.MapScreen
                 }
                 Plugin.Log.LogInfo($"[Morgott.UI] map legend: Epic Loot pin filter fields {_elFilters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)} [{string.Join(",", _elFilters.ConvertAll(f => f.Field.DeclaringType?.Name + "." + f.Field.Name + (f.Field.IsStatic ? " static" : "")))}]");
             }
+            if (_elButtonCache.Count >= 128) _elButtonCache.Clear();
             foreach (var (field, token, configKey) in _elFilters)
             {
                 object v = null;
@@ -494,8 +575,10 @@ namespace Morgott.UI.MapScreen
                 {
                     if (field.IsStatic) v = field.GetValue(null);
                     else if (typeof(Component).IsAssignableFrom(field.DeclaringType))
-                        foreach (var owner in UnityEngine.Object.FindObjectsByType(field.DeclaringType, FindObjectsInactive.Include, FindObjectsSortMode.None))
-                            if ((v = field.GetValue(owner)) != null) break;
+                    {
+                        var owner = FindEpicLootOwner(field.DeclaringType);
+                        if (owner) v = field.GetValue(owner);
+                    }
                 }
                 catch (System.Exception) { continue; }
                 var go = v is GameObject g ? g : (v as Component) ? ((Component)v).gameObject : null;
@@ -513,8 +596,10 @@ namespace Morgott.UI.MapScreen
                     }
                 if (!hit) continue;
                 labelToken = token;
+                _elButtonCache[b] = (configKey, token);
                 return configKey;
             }
+            _elButtonCache[b] = (null, null);
             return null;
         }
 
@@ -551,6 +636,7 @@ namespace Morgott.UI.MapScreen
 
         private void OnToggle(PinRow r)
         {
+            _legendDirty = true;
             var es = EventSystem.current;
             if (es && r.Toggle && es.currentSelectedGameObject == r.Toggle.gameObject) es.SetSelectedGameObject(null);
             if (r == _biomeRow)
@@ -607,9 +693,30 @@ namespace Morgott.UI.MapScreen
             return false;
         }
 
-        // The rows of this frame: every present filter group (with its vanilla button when it has one), then mod buttons.
-        private void CollectEntries()
+        private int PanelStamp()
         {
+            unchecked
+            {
+                var h = 17;
+                if (_legendPanelTrs != null)
+                    for (var p = 0; p < _legendPanelTrs.Length; p++)
+                    {
+                        var t = _legendPanelTrs[p];
+                        h = h * 31 + (t && t.gameObject.activeSelf ? t.childCount + 1 : 0);
+                    }
+                h = h * 31 + (_map.m_selectedIcons != null ? _map.m_selectedIcons.Count : 0);
+                h = h * 31 + (_map.m_visibleIconTypes != null ? _map.m_visibleIconTypes.Length : 0);
+                h = h * 31 + (_map.m_icons != null ? _map.m_icons.Count : 0);
+                return h;
+            }
+        }
+
+        // The rows of this frame: every present filter group (with its vanilla button when it has one), then mod buttons.
+        // Cached by panel structure + m_selectedIcons / m_visibleIconTypes / m_icons counts (zero per-frame GetComponentsInChildren).
+        private void CollectEntries(int stamp)
+        {
+            if (stamp == _entriesStamp) return;
+            _entriesStamp = stamp;
             _iconButtons.Clear();
             if (_legendPanelTrs != null)
             {
@@ -630,9 +737,12 @@ namespace Morgott.UI.MapScreen
             {
                 if (!MapFilterMath.Present(visible, row, hasPatcher)) continue;
                 Button icon = null;
-                foreach (var b in _iconButtons)
-                    if (types.TryGetValue(b.gameObject, out var ty) && System.Array.IndexOf(row.Types, ty) >= 0) { icon = b; break; }
-                if (!icon && !_map.GetSprite(row.Types[0])) continue; // nothing to show it with
+                for (var bi = 0; bi < _iconButtons.Count; bi++)
+                {
+                    var b = _iconButtons[bi];
+                    if (b && types.TryGetValue(b.gameObject, out var ty) && System.Array.IndexOf(row.Types, ty) >= 0) { icon = b; break; }
+                }
+                if (!icon && !PinSprite(row.Types[0])) continue; // nothing to show it with
                 if (n == _entries.Count) _entries.Add(new Entry());
                 var e = _entries[n++];
                 e.Row = row;
@@ -640,9 +750,10 @@ namespace Morgott.UI.MapScreen
             }
             // Mod filter buttons: untyped ones and those whose type has no row (Epic Loot adds its bounty / treasure types
             // to m_selectedIcons, run 20261110-155326: AdventurePinFilter101 / 102).
-            foreach (var b in _iconButtons)
+            for (var bi = 0; bi < _iconButtons.Count; bi++)
             {
-                if (types.TryGetValue(b.gameObject, out var ty) && Covered(ty, hasPatcher)) continue;
+                var b = _iconButtons[bi];
+                if (!b || (types.TryGetValue(b.gameObject, out var ty) && Covered(ty, hasPatcher))) continue;
                 if (n == _entries.Count) _entries.Add(new Entry());
                 var e = _entries[n++];
                 e.Row = null;
@@ -656,14 +767,86 @@ namespace Morgott.UI.MapScreen
             }
         }
 
+        private void UpdateZoomSlider()
+        {
+            if (!_zoom || !_map) return;
+            var v = MinimapMath.ZoomToSlider(_map.LargeZoom, _map.m_minZoom, _map.m_maxZoom);
+            if (Mathf.Abs(_zoom.value - v) > 0.002f)
+            {
+                _zoomWrite = true;
+                _zoom.value = v;
+                _zoomWrite = false;
+            }
+        }
+
+        private int ComputeLegendKey(float w, float h, float inset, int panelStamp, List<ZNet.PlayerInfo> players)
+        {
+            unchecked
+            {
+                var hash = 17;
+                hash = hash * 31 + Mathf.RoundToInt(w * 2f);
+                hash = hash * 31 + Mathf.RoundToInt(h * 2f);
+                hash = hash * 31 + Mathf.RoundToInt(inset * 2f);
+                var mapRight = _map.m_mapImageLarge ? Mathf.RoundToInt(_map.m_mapImageLarge.rectTransform.offsetMax.x * 2f) : 0;
+                hash = hash * 31 + mapRight;
+                hash = hash * 31 + ThemeTokens.Revision;
+                var lang = Words.Language;
+                hash = hash * 31 + (lang != null ? System.StringComparer.Ordinal.GetHashCode(lang) : 0);
+                hash = hash * 31 + PinsVersion;
+                hash = hash * 31 + _customFilterVersion;
+                hash = hash * 31 + (_customPinsExpanded ? 1 : 0);
+                hash = hash * 31 + _firstRow;
+                hash = hash * 31 + _firstPlayer;
+                hash = hash * 31 + _firstCustomRow;
+                hash = hash * 31 + ((MapConfig.BiomeOverlay?.Value ?? true) ? 1 : 0) + ((MapConfig.OthersLayer?.Value ?? false) ? 2 : 0) + (KeyHintsOn() ? 4 : 0);
+                hash = hash * 31 + panelStamp;
+                var vis = _map.m_visibleIconTypes;
+                if (vis != null)
+                {
+                    var vHash = vis.Length;
+                    for (var i = 0; i < vis.Length; i++) if (vis[i]) vHash = vHash * 31 + i;
+                    hash = hash * 31 + vHash;
+                }
+                if (_togglePanelTrs != null)
+                    for (var p = 0; p < _togglePanelTrs.Length; p++)
+                    {
+                        var t = _togglePanelTrs[p];
+                        hash = hash * 31 + (t && t.gameObject.activeSelf ? Mathf.RoundToInt(t.rect.height) + 1 : 0);
+                    }
+                var pc = players != null ? players.Count : 0;
+                hash = hash * 31 + pc;
+                hash = hash * 31 + _hiddenPlayers.Count;
+                for (var i = 0; i < pc; i++)
+                {
+                    var pl = players[i];
+                    hash = hash * 31 + (pl.m_publicPosition ? 1 : 0);
+                    if (!string.IsNullOrEmpty(pl.m_name)) hash = hash * 31 + System.StringComparer.Ordinal.GetHashCode(pl.m_name);
+                }
+                for (var i = 0; i < _entries.Count; i++)
+                {
+                    var e = _entries[i];
+                    if (e.Row == null && e.Icon && e.Icon.targetGraphic)
+                        hash = hash * 31 + (e.Icon.targetGraphic.color.grayscale > 0.75f ? 1 : 0);
+                }
+                return hash;
+            }
+        }
+
         // Per frame while the large map is open: the whole column, top to bottom; the pin rows take what the fixed
-        // sections leave and scroll when they do not fit.
+        // sections leave and scroll when they do not fit. Dirty-gated so camera drag/zoom frames only sync the zoom slider.
         private void LegendRows(float inset)
         {
             if (!_rows) return;
-            CollectEntries();
+            UpdateZoomSlider();
             var w = _legend.rect.width;
             var h = _legend.rect.height;
+            var stamp = PanelStamp();
+            CollectEntries(stamp);
+            var players = ZNet.instance ? ZNet.instance.GetPlayerList() : null;
+            var hasWheel = _scroll && Mathf.Abs(_scroll.Delta) > 1e-5f;
+            var key = ComputeLegendKey(w, h, inset, stamp, players);
+            if (!_legendDirty && !hasWheel && key == _lastLegendKey) return;
+            _legendDirty = false;
             var pad = ThemeTokens.GetFloat("size.map.legend.pad", 16f);
             var headerH = ThemeTokens.GetFloat("size.map.legend.header.h", 30f);
             var divider = ThemeTokens.GetFloat("size.map.legend.divider", 11f);
@@ -690,7 +873,6 @@ namespace Morgott.UI.MapScreen
             var barW2 = ThemeTokens.GetFloat("size.map.legend.scroll", 8f);
             var keyRows = (MapFilterMath.Biomes.Length + 1) / 2;
             var layersH = section + 2f * playerRow + keyRows * keyRow + 6f;
-            var players = ZNet.instance ? ZNet.instance.GetPlayerList() : null;
             var playerCount = players?.Count ?? 0;
             var maxPlayers = Mathf.RoundToInt(ThemeTokens.GetFloat("count.map.players.max", 4f));
 
@@ -721,7 +903,7 @@ namespace Morgott.UI.MapScreen
             _pinsRowH = rowH;
             _pinsScrolling = scrolling;
             _playerRowH = playerRow;
-            if (_scroll && Mathf.Abs(_scroll.Delta) > 1e-5f)
+            if (hasWheel)
             {
                 // Wheel scrolls whichever section (ИГРОКИ, СВОИ МЕТКИ, or МЕТКИ) the pointer is over.
                 var step = ScrollSpeed.WheelRows(_scroll.Delta);
@@ -755,7 +937,7 @@ namespace Morgott.UI.MapScreen
                 var label = r.Row != null ? Words.Get(r.Row.NameToken) : CachedModName(r.Icon);
                 if (r.Name.text != label) r.Name.text = label;
                 // Own icon for a group without a vanilla button (bed, events, Hildir, memorial, shout, portals).
-                var sprite = r.Icon ? null : _map.GetSprite(r.Row.Types[0]);
+                var sprite = r.Icon ? null : PinSprite(r.Row.Types[0]);
                 if (r.Glyph.sprite != sprite) r.Glyph.sprite = sprite;
                 if (r.Glyph.enabled != (bool)sprite) r.Glyph.enabled = sprite;
                 var visible = Visible(r);
@@ -798,7 +980,7 @@ namespace Morgott.UI.MapScreen
                 var p = players[_firstPlayer + i];
                 var me = p.m_name == localName;
                 LayRow(r, pad, y, playerScroll ? rowW - barW2 - 6f : rowW, playerRow, k);
-                var sprite = me && _map.m_largeMarker && _map.m_largeMarker.TryGetComponent<Image>(out var mk) ? mk.sprite : _map.GetSprite(Minimap.PinType.Player);
+                var sprite = me && _map.m_largeMarker && _map.m_largeMarker.TryGetComponent<Image>(out var mk) ? mk.sprite : PinSprite(Minimap.PinType.Player);
                 if (r.Glyph.sprite != sprite) { r.Glyph.sprite = sprite; r.Glyph.enabled = sprite; }
                 if (r.Name.text != p.m_name) r.Name.text = p.m_name;
                 var hidden = _hiddenPlayers.Contains(p.m_name);
@@ -867,15 +1049,10 @@ namespace Morgott.UI.MapScreen
             var hs = ThemeTokens.GetFloat("size.map.zoom.handle", 26f);
             var hr = _zoom.handleRect;
             if (hr && Mathf.Abs(hr.sizeDelta.x - hs) > 0.1f) hr.sizeDelta = new Vector2(hs, hs - trackH2);
-            var v = MinimapMath.ZoomToSlider(_map.LargeZoom, _map.m_minZoom, _map.m_maxZoom);
-            if (Mathf.Abs(_zoom.value - v) > 0.002f)
-            {
-                _zoomWrite = true;
-                _zoom.value = v;
-                _zoomWrite = false;
-            }
+            UpdateZoomSlider();
 
             LayoutHints(inset);
+            _lastLegendKey = hasWheel ? ComputeLegendKey(w, h, inset, stamp, players) : key;
         }
 
         private void RefreshCustomSummary()
@@ -980,7 +1157,7 @@ namespace Morgott.UI.MapScreen
             var startX = pad + (contentW - gridW) * 0.5f;
             var firstItem = _firstCustomRow * cols;
             var lastItem = (_firstCustomRow + lay.VisibleRows) * cols;
-            var lang = Localization.instance != null ? Localization.instance.GetSelectedLanguage() : null;
+            var lang = Words.Language;
 
             for (var i = 0; i < _customCells.Count; i++)
             {
@@ -1005,7 +1182,7 @@ namespace Morgott.UI.MapScreen
                 SetColor(c.Socket, item.Hidden ? new Color(0.55f, 0.55f, 0.55f, 0.65f) : Color.white);
                 var activeTint = item.HasColor ? CustomPinMath.ToColor(item.R, item.G, item.B) : Color.white;
                 SetColor(c.Glyph, item.Hidden ? new Color(0.45f, 0.45f, 0.45f, 0.45f) : activeTint);
-                if (c.Tooltip && (c.TipIconId != item.IconId || c.TipCount != item.Count || c.TipHidden != item.Hidden || !ReferenceEquals(c.TipLang, lang)))
+                if (c.Tooltip && (c.TipIconId != item.IconId || c.TipCount != item.Count || c.TipHidden != item.Hidden || !System.String.Equals(c.TipLang, lang, System.StringComparison.Ordinal)))
                 {
                     c.TipIconId = item.IconId;
                     c.TipCount = item.Count;
@@ -1108,12 +1285,15 @@ namespace Morgott.UI.MapScreen
         // label follows the marker (PinLabels.Hidden).
         private void HidePlayers()
         {
+            var anyHidden = _hiddenPlayers.Count > 0;
+            if (!anyHidden && !_anyPlayerHidden) return;
+            _anyPlayerHidden = anyHidden;
             var infos = _map.m_tempPlayerInfo;
             var pins = _map.m_playerPins;
             for (var i = 0; i < pins.Count && i < infos.Count; i++)
-                if (pins[i].m_uiElement) Gate(pins[i].m_uiElement.gameObject, !_hiddenPlayers.Contains(infos[i].m_name));
+                if (pins[i].m_uiElement) Gate(pins[i].m_uiElement.gameObject, !anyHidden || !_hiddenPlayers.Contains(infos[i].m_name));
             var me = Game.instance && Game.instance.GetPlayerProfile() != null ? Game.instance.GetPlayerProfile().GetName() : null;
-            if (_map.m_largeMarker) Gate(_map.m_largeMarker.gameObject, me == null || !_hiddenPlayers.Contains(me));
+            if (_map.m_largeMarker) Gate(_map.m_largeMarker.gameObject, !anyHidden || me == null || !_hiddenPlayers.Contains(me));
         }
 
         private static void Gate(GameObject go, bool visible)
@@ -1132,7 +1312,7 @@ namespace Morgott.UI.MapScreen
 
         // Band under the map image that holds the key hint row (0 while the game's KeyHints setting is off: vanilla then
         // hides m_hints, Minimap.cs:1238-1242).
-        private float HintBand() => _footer && PlatformPrefs.GetInt("KeyHints", 1) == 1 ? ThemeTokens.GetFloat("size.map.hint.h", 28f) : 0f;
+        private float HintBand() => _footer && KeyHintsOn() ? ThemeTokens.GetFloat("size.map.hint.h", 28f) : 0f;
 
         // Top-left placement inside the legend (y down from the top edge).
         private static void Place(RectTransform rt, float x, float y, float w, float h)

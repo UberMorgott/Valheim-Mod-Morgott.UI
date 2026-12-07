@@ -17,7 +17,32 @@ namespace Morgott.UI.Theme
         // buttons are keys too).
         private static readonly Dictionary<string, string> Localized = new Dictionary<string, string>();
         private static string _language;
+        private static bool _langHooked;
         public const int MaxLocalized = 1024;
+
+        // Cached selected language: vanilla GetSelectedLanguage reads PlatformPrefs and allocates a new string every call.
+        public static string Language
+        {
+            get
+            {
+                var loc = Localization.instance;
+                if (loc == null) return _language;
+                if (!_langHooked)
+                {
+                    _langHooked = true;
+                    Localization.OnLanguageChange += OnLanguageChanged;
+                }
+                if (_language == null) _language = loc.GetSelectedLanguage();
+                return _language;
+            }
+        }
+
+        private static void OnLanguageChanged()
+        {
+            Localized.Clear();
+            var loc = Localization.instance;
+            _language = loc != null ? loc.GetSelectedLanguage() : null;
+        }
 
         // Lazy English lookup for non-English search (vanilla CSVs + Jotunn English overrides), built once per session.
         private const string EnglishLanguage = "English";
@@ -30,12 +55,7 @@ namespace Morgott.UI.Theme
             if (string.IsNullOrEmpty(key)) return "";
             var loc = Localization.instance;
             if (loc == null) return key;
-            var language = loc.GetSelectedLanguage();
-            if (!ReferenceEquals(language, _language) && language != _language)
-            {
-                Localized.Clear();
-                _language = language;
-            }
+            _ = Language;
             if (Localized.TryGetValue(key, out var text)) return text;
             text = loc.Localize(key);
             // "[key]" = not translated yet (a mod may add its words later): asked again next time.
@@ -51,7 +71,7 @@ namespace Morgott.UI.Theme
             if (key.IndexOf('$') < 0) return key;
             var loc = Localization.instance;
             if (loc == null) return "";
-            if (string.Equals(loc.GetSelectedLanguage(), EnglishLanguage, StringComparison.Ordinal)) return Get(key);
+            if (string.Equals(Language, EnglishLanguage, StringComparison.Ordinal)) return Get(key);
             var map = _english ?? (_english = LoadEnglish(loc));
             if (map.TryGetValue(key, out var text)) return text;
             var resolved = ResolveTokens(key, map, loc.m_endChars);

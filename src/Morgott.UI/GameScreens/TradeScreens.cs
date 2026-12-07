@@ -36,8 +36,9 @@ namespace Morgott.UI.GameScreens
             var row = s.m_listElement ? s.m_listElement.transform : null;
             ExcludeEpicLoot(ctx, r);
             if (row && row.IsChildOf(r)) ctx.Exclude(row, "store row template (own registration Store.Row)");
-            foreach (var t in Children.Of(s.m_listRoot ? s.m_listRoot : r))
-                if (s.m_listRoot && t != row) ctx.Exclude(t, "store row instance (clone of the styled template)");
+            if (s.m_listRoot)
+                foreach (var t in Children.Of(s.m_listRoot))
+                    if (t && t != row) RowRoles(ctx, t);
             ctx.Role(s.m_coinText, "text.body", "coin purse amount");
             GameScreenKit.Primary(ctx, s.m_buyButton, "buy (button_selected)");
             PopupSkin.Backdrops(ctx, r);
@@ -51,30 +52,40 @@ namespace Morgott.UI.GameScreens
                 if (r.Find(n) is Transform t) ctx.Exclude(t, $"Epic Loot {n} (own family EpicLootBoard / EpicLootTemper, ModScreens\\ForeignRoles)");
         }
 
-        private static void Row(Transform row)
+        private static void RowRoles(ScreenContext ctx, Transform r)
         {
-            GameScreenKit.Form(row, "Store.Row", OwnershipRegistry.Store, (ctx, r) =>
-            {
-                if (r.Find("bkg") is Transform b && b.TryGetComponent<Image>(out var bi)) ctx.Role(bi, "craft.row", "store row plate");
-                else if (r.TryGetComponent<Button>(out var btn) && btn.targetGraphic is Image tg) ctx.Role(tg, "craft.row", "store row plate");
-                if (r.Find("selected") is Transform sel && sel.TryGetComponent<Image>(out var si)) ctx.Role(si, "craft.row.selected", "store row selection");
-                if (r.Find("icon") is Transform ic && ic.TryGetComponent<Image>(out var ii)) ctx.Role(ii, "content", "item icon");
-                foreach (var img in r.GetComponentsInChildren<Image>(true))
-                    if (!ctx.AdapterRoles.ContainsKey(img) && img.sprite && img.sprite.name.IndexOf("coin", StringComparison.OrdinalIgnoreCase) >= 0)
-                        ctx.Role(img, "content", "coin icon");
-                foreach (var t in r.GetComponentsInChildren<TMP_Text>(true))
-                    ctx.Role(t, t.name == "name" ? "row.label" : "text.body", t.name == "name" ? "item name" : "price / quantity");
-                PopupSkin.Backdrops(ctx, r);
-            }, panels: false);
+            if (r.Find("bkg") is Transform b && b.TryGetComponent<Image>(out var bi)) ctx.Role(bi, "craft.row", "store row plate");
+            else if (r.TryGetComponent<Button>(out var btn) && btn.targetGraphic is Image tg) ctx.Role(tg, "craft.row", "store row plate");
+            if (r.Find("selected") is Transform sel && sel.TryGetComponent<Image>(out var si)) ctx.Role(si, "craft.row.selected", "store row selection");
+            if (r.Find("icon") is Transform ic && ic.TryGetComponent<Image>(out var ii)) ctx.Role(ii, "content", "item icon");
+            foreach (var img in r.GetComponentsInChildren<Image>(true))
+                if (!ctx.AdapterRoles.ContainsKey(img) && img.sprite && img.sprite.name.IndexOf("coin", StringComparison.OrdinalIgnoreCase) >= 0)
+                    ctx.Role(img, "content", "coin icon");
+            foreach (var t in r.GetComponentsInChildren<TMP_Text>(true))
+                ctx.Role(t, t.name == "name" ? "row.label" : "text.body", t.name == "name" ? "item name" : "price / quantity");
+            PopupSkin.Backdrops(ctx, r);
         }
 
+        private static void Row(Transform row) =>
+            GameScreenKit.Form(row, "Store.Row", OwnershipRegistry.Store, RowRoles, panels: false);
+
+        // Style cloned store rows under Store without registering each clone as a new ScreenRegistry root (avoids O(N^2)
+        // Register + ForeignUi cache invalidation on every FillList).
         public static void StoreRefresh(StoreGui s)
         {
-            GameScreenKit.Restyle(s);
-            // Rows cloned before the template was styled (mod rows) take the look now.
-            if (s.m_listRoot)
-                foreach (var t in Children.Of(s.m_listRoot))
-                    if (t && !(s.m_listElement && t == s.m_listElement.transform) && Api.ScreenRegistry.ContextOf(t) == null) Row(t);
+            if (!s || !s.m_listRoot) return;
+            var template = s.m_listElement ? s.m_listElement.transform : null;
+            var root = s.transform;
+            var count = s.m_listRoot.childCount;
+            for (var i = 0; i < count; i++)
+            {
+                var t = s.m_listRoot.GetChild(i);
+                if (!t || t == template) continue;
+                var ctx = new ScreenContext("Store", OwnershipRegistry.Store);
+                RowRoles(ctx, t);
+                PreWorld.PreWorldKit.Common(ctx, t);
+                Restyler.RestyleSubtree(t, root, ctx);
+            }
         }
 
         // ---- Barber ----

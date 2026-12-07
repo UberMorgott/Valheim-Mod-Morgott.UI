@@ -32,10 +32,60 @@ namespace Morgott.UI.Restyle
         private static readonly HashSet<GameObject> Next = new HashSet<GameObject>();
         private static readonly List<GameObject> Drop = new List<GameObject>();
         private static readonly List<Canvas> RootCanvases = new List<Canvas>(16);
+        private static readonly List<Canvas> CachedRootCanvases = new List<Canvas>(16);
+        private static float _nextCanvasScan;
+        private static int _canvasRegistryVer = -1;
+        private const float CanvasScanEvery = 2f;
         private static readonly Dictionary<Transform, SubtreeBounds> BoundsCache = new Dictionary<Transform, SubtreeBounds>(128);
         private static readonly Vector3[] Corners = new Vector3[4];
 
         public static int CoveredCount => Covered.Count;
+
+        private static void PopulateRootCanvases(IReadOnlyList<Transform> windows)
+        {
+            var now = Time.unscaledTime;
+            var ver = Api.ScreenRegistry.Version;
+            var needScan = now >= _nextCanvasScan || ver != _canvasRegistryVer || CachedRootCanvases.Count == 0;
+            if (!needScan)
+            {
+                for (var i = 0; i < windows.Count; i++)
+                {
+                    var w = windows[i];
+                    if (!w) continue;
+                    var sc = SortCanvas(w);
+                    var rc = sc ? sc.rootCanvas : null;
+                    if (rc && rc.renderMode != RenderMode.WorldSpace && !CachedRootCanvases.Contains(rc))
+                    {
+                        needScan = true;
+                        break;
+                    }
+                }
+            }
+            if (needScan)
+            {
+                _nextCanvasScan = now + CanvasScanEvery;
+                _canvasRegistryVer = ver;
+                CachedRootCanvases.Clear();
+                var all = Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None);
+                for (var i = 0; i < all.Length; i++)
+                {
+                    var c = all[i];
+                    if (c && c.isRootCanvas && c.renderMode != RenderMode.WorldSpace)
+                        CachedRootCanvases.Add(c);
+                }
+            }
+            RootCanvases.Clear();
+            for (var i = CachedRootCanvases.Count - 1; i >= 0; i--)
+            {
+                var c = CachedRootCanvases[i];
+                if (!c || !c.isRootCanvas || c.renderMode == RenderMode.WorldSpace)
+                {
+                    CachedRootCanvases.RemoveAt(i);
+                    continue;
+                }
+                if (c.isActiveAndEnabled) RootCanvases.Add(c);
+            }
+        }
 
         // windows[i] is drawn over opaque[i] (screen px).
         public static void Refresh(IReadOnlyList<Transform> windows, IReadOnlyList<Rect> opaque)
@@ -46,17 +96,10 @@ namespace Morgott.UI.Restyle
                 if (windows[i] && opaque[i].width > 1f && opaque[i].height > 1f) { hasValid = true; break; }
             if (hasValid)
             {
-                RootCanvases.Clear();
                 BoundsCache.Clear();
                 try
                 {
-                    var all = Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None);
-                    for (var i = 0; i < all.Length; i++)
-                    {
-                        var c = all[i];
-                        if (c && c.isRootCanvas && c.isActiveAndEnabled && c.renderMode != RenderMode.WorldSpace)
-                            RootCanvases.Add(c);
-                    }
+                    PopulateRootCanvases(windows);
                     for (var i = 0; i < windows.Count; i++)
                     {
                         var w = windows[i];
@@ -89,6 +132,9 @@ namespace Morgott.UI.Restyle
             foreach (var go in Covered)
                 if (go) RenderGate.Set(go, Owner, false);
             Covered.Clear();
+            CachedRootCanvases.Clear();
+            _nextCanvasScan = 0f;
+            _canvasRegistryVer = -1;
         }
 
         private static void Collect(Transform window, Rect opaque)

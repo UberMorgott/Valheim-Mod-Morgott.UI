@@ -44,9 +44,9 @@ namespace Morgott.UI.Responsive
 
         private void Update()
         {
-            var language = Localization.instance != null ? Localization.instance.GetSelectedLanguage() : null;
+            var language = Theme.Words.Language;
             if (_w == Screen.width && _h == Screen.height && _guiScale == GuiScaler.m_largeGuiScale && _skinScale == SkinScale &&
-                _safe == Screen.safeArea && ReferenceEquals(_language, language))
+                _safe == Screen.safeArea && string.Equals(_language, language, StringComparison.Ordinal))
                 return;
             var scaleChanged = _skinScale != SkinScale;
             Snapshot();

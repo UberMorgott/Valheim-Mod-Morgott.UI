@@ -126,8 +126,8 @@ namespace Morgott.UI.ItemBrowser
             Take(_amount);
         }
 
-        // Every 2 s while the inventory is open (at once on a station change or tab open): stock, tab shown only while the
-        // station is in a network.
+        // Every 2 s while the inventory is open (at once on a station change or tab open): tab visibility uses a
+        // lightweight Stock(station, null) availability check while closed; full item scan runs ONLY while the Storage tab is open.
         private void StoreTick()
         {
             var station = Player.m_localPlayer ? Player.m_localPlayer.GetCurrentCraftingStation() : null;
@@ -135,12 +135,21 @@ namespace Morgott.UI.ItemBrowser
             _stockNext = Time.unscaledTime + 2f;
             if (station != _stockStation) DropAmountFocus();
             _stockStation = station;
+            var open = _up && _storage;
+            INetworkStorage net = null;
+            var hasNet = station && Services.TryGet<INetworkStorage>(out net) && net != null;
+            if (!open)
+            {
+                var available = hasNet && net.Stock(station, null, out _, out _);
+                if (_storeTab.gameObject.activeSelf != available) _storeTab.gameObject.SetActive(available);
+                return;
+            }
             _tmp.Clear();
-            var on = station && Services.TryGet<INetworkStorage>(out var net) && net.Stock(station, _tmp, out _chests, out _netStations);
+            var on = hasNet && net.Stock(station, _tmp, out _chests, out _netStations);
             if (_storeTab.gameObject.activeSelf != on) _storeTab.gameObject.SetActive(on);
             if (!on)
             {
-                if (_up && _storage) Close();
+                Close();
                 return;
             }
             // Changed stock only (keys + counts + chests): new entries, rows rebuilt, selection re-found by Key. Unchanged =
@@ -150,7 +159,7 @@ namespace Morgott.UI.ItemBrowser
                 (_stock, _tmp) = (_tmp, _stock);
                 _resultsGen = -1;
             }
-            if (_up && _storage) _dirty = true;
+            _dirty = true;
         }
 
         private static string PrefabOf(StorageEntry s) => s.Item.m_dropPrefab ? s.Item.m_dropPrefab.name : null;
@@ -225,7 +234,7 @@ namespace Morgott.UI.ItemBrowser
             Take(n);
         }
 
-        private static string Lang => Localization.instance?.GetSelectedLanguage();
+        private static string Lang => Theme.Words.Language;
 
         private void NetLine()
         {

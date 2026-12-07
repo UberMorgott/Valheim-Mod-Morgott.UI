@@ -766,6 +766,29 @@ namespace Morgott.UI.Tests
             Assert.Equal(15f, MapFilterMath.TexelPixels(1536f, 0.05f, 2048), 3);
             Assert.Equal(0f, MapFilterMath.TexelPixels(1536f, 0f, 2048));
         }
+
+        [Fact]
+        public void CoversViewportRequiresFullContainmentForVectorLines()
+        {
+            var win = new RectInt(100, 200, 200, 150); // [100..300) x [200..350)
+            // Fully contained (interior & exact boundary) -> safe to show vector lines + fill-only texture.
+            Assert.True(MapFilterMath.CoversViewport(win, 150, 225, 100, 75));
+            Assert.True(MapFilterMath.CoversViewport(win, 100, 200, 200, 150));
+            // Zoomed in strictly inside cached window -> still fully covered while shrink job runs.
+            Assert.True(MapFilterMath.CoversViewport(win, 180, 260, 20, 20));
+            // Partial overlap on any edge while panning -> must fall back to outlined texture so borders never vanish.
+            Assert.False(MapFilterMath.CoversViewport(win, 99, 225, 100, 75));  // left edge overrun
+            Assert.False(MapFilterMath.CoversViewport(win, 201, 225, 100, 75)); // right edge overrun
+            Assert.False(MapFilterMath.CoversViewport(win, 150, 199, 100, 75)); // bottom edge overrun
+            Assert.False(MapFilterMath.CoversViewport(win, 150, 276, 100, 75)); // top edge overrun
+            // Zoomed out past cached window or completely disjoint -> fallback.
+            Assert.False(MapFilterMath.CoversViewport(win, 50, 150, 300, 250));
+            Assert.False(MapFilterMath.CoversViewport(win, 400, 400, 50, 50));
+            // Empty / uninitialized window or empty viewport -> fallback.
+            Assert.False(MapFilterMath.CoversViewport(default, 150, 225, 100, 75));
+            Assert.False(MapFilterMath.CoversViewport(new RectInt(100, 200, 200, 0), 150, 200, 50, 50));
+            Assert.False(MapFilterMath.CoversViewport(win, 150, 225, 0, 50));
+        }
         [Fact]
         public void GridSamplesTheVanillaPixelCentres()
         {
@@ -823,6 +846,105 @@ namespace Morgott.UI.Tests
             Assert.Equal(0, collapsed.VisibleRows);
             Assert.Equal(0f, collapsed.GridHeight);
             Assert.False(collapsed.Scrolling);
+        }
+
+        [Fact]
+        public void SegmentsWordOverloadMatchesBitArrayOverload()
+        {
+            const int size = 24;
+            var ids = new byte[size * size];
+            var explored = new BitArray(size * size);
+            var others = new BitArray(size * size);
+            for (var y = 0; y < size; y++)
+                for (var x = 0; x < size; x++)
+                {
+                    var i = y * size + x;
+                    // Ocean border, diagonal split + 3-way biome junction + single-texel speck.
+                    ids[i] = x < 2 || y < 2 ? (byte)0
+                        : x < 10 && y < 12 ? (byte)1
+                        : x < y + 4 ? (byte)2
+                        : (byte)3;
+                    if (x < 16) explored[i] = true;
+                    else if (y >= 6 && y < 20) others[i] = true;
+                }
+            ids[6 * size + 5] = 4; // lone 1-texel speck inside biome 1 (filtered out)
+
+            var words = (size * size + 31) >> 5;
+            var expW = new int[words];
+            var othW = new int[words];
+            explored.CopyTo(expW, 0);
+            others.CopyTo(othW, 0);
+
+            var fromBits = new List<MapFilterMath.Segment>();
+            var fromWords = new List<MapFilterMath.Segment>();
+            Assert.True(MapFilterMath.Segments(ids, size, explored, others, 0, 0, size - 1, size - 1, 2000, fromBits));
+            Assert.True(MapFilterMath.Segments(ids, size, expW, othW, 0, 0, size - 1, size - 1, 2000, fromWords));
+            Assert.NotEmpty(fromBits);
+            Assert.Equal(fromBits, fromWords);
+
+            // Sub-window & max-cap bailout parity
+            Assert.True(MapFilterMath.Segments(ids, size, explored, others, 4, 3, 18, 19, 2000, fromBits));
+            Assert.True(MapFilterMath.Segments(ids, size, expW, othW, 4, 3, 18, 19, 2000, fromWords));
+            Assert.Equal(fromBits, fromWords);
+            Assert.False(MapFilterMath.Segments(ids, size, explored, others, 0, 0, size - 1, size - 1, 3, fromBits));
+            Assert.False(MapFilterMath.Segments(ids, size, expW, othW, 0, 0, size - 1, size - 1, 3, fromWords));
+        }
+
+        [Fact]
+        public void SegmentGridReturnsAllVisibleSegmentsWithoutDuplicatesOrMisses()
+        {
+            var segs = new List<MapFilterMath.Segment>
+            {
+                // Long horizontal merged segment spanning 3 tiles (64-texel tiles: 0..2)
+                new MapFilterMath.Segment { X0 = 10f, Y0 = 20.5f, X1 = 180f, Y1 = 20.5f, Id = 1 },
+                // Long vertical segment spanning tiles y=0..2
+                new MapFilterMath.Segment { X0 = 70.5f, Y0 = 5f, X1 = 70.5f, Y1 = 150f, Id = 2 },
+                // Descending diagonal (Y0 > Y1)
+                new MapFilterMath.Segment { X0 = 120f, Y0 = 135f, X1 = 130f, Y1 = 125f, Id = 3 },
+                // Far-off segment in tile (4, 4)
+                new MapFilterMath.Segment { X0 = 260f, Y0 = 270f, X1 = 265f, Y1 = 275f, Id = 4 },
+            };
+            var grid = new MapFilterMath.SegmentGrid();
+            grid.Build(segs);
+            Assert.Equal(segs.Count, grid.Count);
+
+            var queries = new[]
+            {
+                (X0: 140f, Y0: 15f, X1: 160f, Y1: 25f),   // hits middle of long horizontal segment (stored in tile 0!)
+                (X0: 65f, Y0: 130f, X1: 80f, Y1: 145f),   // hits upper part of long vertical segment
+                (X0: 122f, Y0: 126f, X1: 128f, Y1: 132f), // hits descending diagonal
+                (X0: 0f, Y0: 0f, X1: 300f, Y1: 300f),     // hits all segments exactly once
+                (X0: 400f, Y0: 400f, X1: 450f, Y1: 450f), // outside grid
+            };
+            foreach (var q in queries)
+            {
+                var expected = new List<MapFilterMath.Segment>();
+                foreach (var s in segs)
+                {
+                    var minY = Math.Min(s.Y0, s.Y1);
+                    var maxY = Math.Max(s.Y0, s.Y1);
+                    if (s.X1 >= q.X0 && s.X0 <= q.X1 && maxY >= q.Y0 && minY <= q.Y1) expected.Add(s);
+                }
+
+                var actual = new List<MapFilterMath.Segment>();
+                if (grid.TileRange(q.X0, q.Y0, q.X1, q.Y1, out var tx0, out var ty0, out var tx1, out var ty1))
+                {
+                    for (var ty = ty0; ty <= ty1; ty++)
+                        for (var tx = tx0; tx <= tx1; tx++)
+                        {
+                            var tile = ty * grid.TilesX + tx;
+                            for (var idx = grid.TileStarts[tile]; idx < grid.TileStarts[tile + 1]; idx++)
+                            {
+                                var s = grid.Binned[idx];
+                                var minY = Math.Min(s.Y0, s.Y1);
+                                var maxY = Math.Max(s.Y0, s.Y1);
+                                if (s.X1 >= q.X0 && s.X0 <= q.X1 && maxY >= q.Y0 && minY <= q.Y1) actual.Add(s);
+                            }
+                        }
+                }
+                Assert.Equal(expected.Count, actual.Count);
+                foreach (var s in expected) Assert.Contains(s, actual);
+            }
         }
 
         private sealed class SettingCounter

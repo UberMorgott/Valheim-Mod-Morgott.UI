@@ -202,8 +202,12 @@ namespace Morgott.UI.ModScreens
             var own = dialog.GetComponentsInChildren<UIGroupHandler>(true);
             if (own.Length == 0) return;
             int top = int.MinValue, min = int.MaxValue;
-            foreach (var g in UnityEngine.Object.FindObjectsByType<UIGroupHandler>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            var groups = UIGroupHandler.m_groups;
+            for (var i = 0; i < groups.Count; i++)
+            {
+                var g = groups[i];
                 if (g && !g.transform.IsChildOf(dialog)) top = Mathf.Max(top, g.m_groupPriority);
+            }
             foreach (var g in own) min = Mathf.Min(min, g.m_groupPriority);
             if (top == int.MinValue || min > top) return;
             foreach (var g in own) g.m_groupPriority += top + 1 - min;

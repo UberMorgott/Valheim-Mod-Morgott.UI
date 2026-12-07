@@ -286,7 +286,7 @@ namespace Morgott.UI.CraftingScreen
             // Sort dropdown: options follow the language; caption "Sort: <key>" (mockup), list items the bare keys.
             var dropRt = (RectTransform)_sortDrop.transform;
             Geo.Place(_canvas, dropRt, sortBox);
-            var lang = Localization.instance.GetSelectedLanguage();
+            var lang = Words.Language;
             if (_sortLang != lang)
             {
                 _sortLang = lang;
@@ -630,7 +630,7 @@ namespace Morgott.UI.CraftingScreen
             if (!_stats.gameObject.activeSelf) _stats.gameObject.SetActive(true);
             var shared = recipe.m_item.m_itemData.m_shared;
             var cap = CountCap();
-            var key = ((recipe.GetInstanceID() * 31 + count) * 31 + bonus) * 31 + StringComparer.Ordinal.GetHashCode(Localization.instance.GetSelectedLanguage()) + ThemeTokens.Revision * 7;
+            var key = ((recipe.GetInstanceID() * 31 + count) * 31 + bonus) * 31 + StringComparer.Ordinal.GetHashCode(Words.Language ?? "") + ThemeTokens.Revision * 7;
             if (key != _statKey)
             {
                 _statKey = key;

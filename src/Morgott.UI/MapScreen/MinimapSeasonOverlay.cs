@@ -220,7 +220,7 @@ namespace Morgott.UI.MapScreen
             if (!wantTimer) return;
 
             var wholeSec = snap.SecondsRemaining > 0.0 ? (long)Math.Ceiling(snap.SecondsRemaining) : 0L;
-            var lang = Localization.instance != null ? Localization.instance.GetSelectedLanguage() : "";
+            var lang = Words.Language ?? "";
             if (wholeSec == _lastSeconds && snap.Season == _lastSeason && snap.ActiveEvent == _lastEvent
                 && string.Equals(lang, _lastLanguage, StringComparison.Ordinal))
                 return;

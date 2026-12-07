@@ -51,6 +51,17 @@ namespace Morgott.UI.MapScreen
         private readonly System.Collections.Generic.List<int> _pending = new System.Collections.Generic.List<int>();
         private int _themeRev = -1, _burst;
         private RectInt _window;
+        private volatile int _linesGen;
+        private volatile bool _linesBusy, _linesDone;
+        private bool _linesQueued;
+        private RectInt _queuedWindow;
+        private int _queuedMax;
+        private int[] _expWords, _othWords;
+        private System.Collections.Generic.List<MapFilterMath.Segment> _workSegs;
+        private MapFilterMath.SegmentGrid _workGrid;
+        private bool _workFits;
+        private RectInt _workWindow;
+        private int _workGen;
 
         // Harness: overlay textures (read back by the driver), grid / line state.
         public Texture2D Texture => _texOutline;
@@ -193,6 +204,7 @@ namespace Morgott.UI.MapScreen
         public static void Detach(Minimap map)
         {
             if (Instance == null || Instance._map != map) return;
+            Instance._linesGen++;
             // The compose worker writes into the textures' pixel data: never free it under the worker (world exit only).
             while (Instance._composing && !Instance._composeDone) Thread.Sleep(1);
             if (Instance._texOutline) UnityEngine.Object.Destroy(Instance._texOutline);
@@ -203,6 +215,8 @@ namespace Morgott.UI.MapScreen
         {
             _palette = null;
             _full = true;
+            _linesGen++;
+            _linesDirty = true;
         }
 
         // ---------------------------------------------------------------- grid
@@ -382,6 +396,11 @@ namespace Morgott.UI.MapScreen
             _cleared = false; // the CPU data is stale now: never uploaded as current
             _fresh = false; // hidden until the recompose is uploaded: forgotten biomes must not show over the new fog
             _nextApply = _nextLines = 0f; // stale lit pixels / lines must not outlive a reset
+            _linesGen++;
+            _linesDirty = true;
+            _linesQueued = false;
+            _window = default;
+            if (_lines) _lines.ClearData();
         }
 
         private static Texture2D NewTexture(int size, string name) =>
@@ -433,33 +452,127 @@ namespace Morgott.UI.MapScreen
             UpdateLines(img, uv);
         }
 
+        private sealed class LinesJob
+        {
+            public readonly BiomeOverlay Owner;
+            public readonly byte[] Ids;
+            public readonly int Size, Max, Gen;
+            public readonly int[] Explored, Others;
+            public readonly RectInt Window;
+            public readonly System.Collections.Generic.List<MapFilterMath.Segment> Segs;
+            public readonly MapFilterMath.SegmentGrid Grid;
+
+            public LinesJob(BiomeOverlay owner, byte[] ids, int size, int[] explored, int[] others, RectInt window, int max, int gen,
+                System.Collections.Generic.List<MapFilterMath.Segment> segs, MapFilterMath.SegmentGrid grid)
+            {
+                Owner = owner;
+                Ids = ids;
+                Size = size;
+                Explored = explored;
+                Others = others;
+                Window = window;
+                Max = max;
+                Gen = gen;
+                Segs = segs;
+                Grid = grid;
+            }
+        }
+
+        private void StartLinesJob(RectInt window, int max)
+        {
+            var words = (_size * _size + 31) >> 5;
+            if (_expWords == null || _expWords.Length != words) _expWords = new int[words];
+            if (_othWords == null || _othWords.Length != words) _othWords = new int[words];
+            _map.m_explored.CopyTo(_expWords, 0);
+            _map.m_exploredOthers.CopyTo(_othWords, 0);
+            if (_workSegs == null) _workSegs = new System.Collections.Generic.List<MapFilterMath.Segment>(1024);
+            if (_workGrid == null) _workGrid = new MapFilterMath.SegmentGrid();
+            _linesBusy = true;
+            _linesDone = false;
+            _linesQueued = false;
+            var job = new LinesJob(this, _ids, _size, _expWords, _othWords, window, max, _linesGen, _workSegs, _workGrid);
+            ThreadPool.QueueUserWorkItem(RunLinesJob, job);
+        }
+
+        private static void RunLinesJob(object stateObj)
+        {
+            var j = (LinesJob)stateObj;
+            var ok = false;
+            try
+            {
+                if (j.Gen == j.Owner._linesGen)
+                {
+                    ok = MapFilterMath.Segments(j.Ids, j.Size, j.Explored, j.Others, j.Window.xMin, j.Window.yMin, j.Window.xMax, j.Window.yMax, j.Max, j.Segs);
+                    if (ok && j.Gen == j.Owner._linesGen) j.Grid.Build(j.Segs);
+                    else j.Grid.Clear();
+                }
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogError($"[Morgott.UI] biome border lines build failed: {e}");
+                j.Grid.Clear();
+                ok = false;
+            }
+            j.Owner._workFits = ok;
+            j.Owner._workWindow = j.Window;
+            j.Owner._workGen = j.Gen;
+            j.Owner._linesDone = true;
+        }
+
+        private void FinishLinesJob()
+        {
+            _linesDone = false;
+            _linesBusy = false;
+            if (_workGen == _linesGen && _lines)
+            {
+                _window = _workWindow;
+                _workGrid = _lines.Publish(_workGrid, _workFits);
+            }
+            if (_linesQueued && _ids != null)
+            {
+                var win = _queuedWindow;
+                var max = _queuedMax;
+                _linesQueued = false;
+                StartLinesJob(win, max);
+            }
+        }
+
         // Screen-space borders while a texel is wider than the switch size; else the texture's own one-texel outline.
         private void UpdateLines(RawImage img, Rect uv)
         {
+            if (_linesDone) FinishLinesJob();
             var scale = img.rectTransform.lossyScale.x;
             var texelPx = MapFilterMath.TexelPixels(img.rectTransform.rect.width * scale, uv.width, _size);
-            var useLines = (MapConfig.BiomeOverlay?.Value ?? true) && _outline > 0 && texelPx > ThemeTokens.GetFloat("size.map.biome.line.switch", 2f);
-            if (useLines)
+            var wantLines = (MapConfig.BiomeOverlay?.Value ?? true) && _outline > 0 && texelPx > ThemeTokens.GetFloat("size.map.biome.line.switch", 2f);
+            var useLines = false;
+            if (wantLines)
             {
-                // Texel window = the view + half a view on each side; re-read when the view leaves it, the zoom moved
-                // more than a third, or exploring / colours changed (at most twice a second).
+                // Texel window = the view + half a view on each side; re-read off-thread when the view leaves it, the
+                // zoom moved more than a third, or exploring / colours changed (at most twice a second).
                 var vx = Mathf.FloorToInt(uv.xMin * _size);
                 var vy = Mathf.FloorToInt(uv.yMin * _size);
                 var vw = Mathf.CeilToInt(uv.width * _size) + 1;
                 var vh = Mathf.CeilToInt(uv.height * _size) + 1;
-                var inside = _window.width > 0 && vx >= _window.xMin && vy >= _window.yMin && vx + vw <= _window.xMax && vy + vh <= _window.yMax
-                    && vw * 1.5f >= _window.width * 0.5f;
+                var covers = MapFilterMath.CoversViewport(_window, vx, vy, vw, vh);
+                var inside = covers && vw * 1.5f >= _window.width * 0.5f;
                 if (!inside || _linesDirty && Time.unscaledTime >= _nextLines)
                 {
-                    _window = new RectInt(vx - vw / 2, vy - vh / 2, vw * 2, vh * 2);
+                    var reqWindow = new RectInt(vx - vw / 2, vy - vh / 2, vw * 2, vh * 2);
                     // VertexHelper.FillMesh refuses more than 65000 vertices (4 per segment): hard cap under any theme value.
                     var max = Mathf.Min(Mathf.RoundToInt(ThemeTokens.GetFloat("count.map.biome.lines.max", 12000f)), 16000);
-                    useLines = _lines.Read(_ids, _size, _map.m_explored, _map.m_exploredOthers, _window, max);
                     _linesDirty = false;
                     _nextLines = Time.unscaledTime + 0.5f;
-                    if (!useLines) _window = new RectInt(vx - vw / 2, vy - vh / 2, vw * 2, vh * 2); // too dense: outline texture here
+                    if (_linesBusy)
+                    {
+                        _linesQueued = true;
+                        _queuedWindow = reqWindow;
+                        _queuedMax = max;
+                    }
+                    else StartLinesJob(reqWindow, max);
                 }
-                else useLines = _lines.Fits;
+                // Only switch to _texFill + vector BorderLines when the published window fully covers the viewport;
+                // partial overlap falls back to _texOutline (hiding BorderLines) so borders never vanish or double-draw.
+                useLines = _lines.Fits && covers;
             }
             var tex = useLines ? _texFill : _texOutline;
             if (_image.texture != tex) _image.texture = tex;
@@ -472,26 +585,35 @@ namespace Morgott.UI.MapScreen
     // window, MapFilterMath.Segments: straight or 45-degree, land-land only).
     public sealed class BorderLines : MaskableGraphic
     {
-        private readonly System.Collections.Generic.List<MapFilterMath.Segment> _segs = new System.Collections.Generic.List<MapFilterMath.Segment>();
+        private MapFilterMath.SegmentGrid _grid = new MapFilterMath.SegmentGrid();
         private Rect _uv;
         private int _size;
         private Color32[] _palette;
         private byte _alpha;
         private float _half;
 
-        public int Count => _segs.Count;
+        public int Count => _grid.Count;
         public bool Fits { get; private set; }
         public float ScreenPx { get; private set; }
         // Harness: quads in the last built mesh and the thinnest unclipped line across, in screen px.
         public int Quads { get; private set; }
         public float MeasuredPx { get; private set; }
 
-        public bool Read(byte[] ids, int size, System.Collections.BitArray explored, System.Collections.BitArray others, RectInt window, int max)
+        public MapFilterMath.SegmentGrid Publish(MapFilterMath.SegmentGrid ready, bool fits)
         {
-            Fits = MapFilterMath.Segments(ids, size, explored, others, window.xMin, window.yMin, window.xMax, window.yMax, max, _segs);
-            if (!Fits) _segs.Clear();
+            var old = _grid;
+            _grid = ready;
+            Fits = fits;
+            if (!fits) _grid.Clear();
             SetVerticesDirty();
-            return Fits;
+            return old;
+        }
+
+        public void ClearData()
+        {
+            _grid.Clear();
+            Fits = false;
+            SetVerticesDirty();
         }
 
         public void Show(Rect uv, int size, Color32[] palette, byte alpha, float px, float lossyScale)
@@ -512,40 +634,68 @@ namespace Morgott.UI.MapScreen
             vh.Clear();
             Quads = 0;
             MeasuredPx = 0f;
-            if (_palette == null || _size <= 0 || _uv.width <= 0f || _uv.height <= 0f) return;
+            if (_palette == null || _size <= 0 || _uv.width <= 0f || _uv.height <= 0f || _grid.Count == 0) return;
             var k = rectTransform.lossyScale.x;
             var thin = float.MaxValue;
             var r = rectTransform.rect;
             var sx = r.width / (_uv.width * _size);
             var sy = r.height / (_uv.height * _size);
+            if (sx <= 1e-6f || sy <= 1e-6f) return;
             var ox = r.xMin - _uv.xMin * _size * sx;
             var oy = r.yMin - _uv.yMin * _size * sy;
-            foreach (var s in _segs)
+            // Clipped to the map image shrunk by half the line (hoisted once per mesh rebuild, not per segment).
+            var inner = new Rect(r.xMin + _half, r.yMin + _half, r.width - 2f * _half, r.height - 2f * _half);
+            var visX0 = (inner.xMin - ox) / sx;
+            var visX1 = (inner.xMax - ox) / sx;
+            var visY0 = (inner.yMin - oy) / sy;
+            var visY1 = (inner.yMax - oy) / sy;
+            if (!_grid.TileRange(visX0, visY0, visX1, visY1, out var tx0, out var ty0, out var tx1, out var ty1)) return;
+            var tilesX = _grid.TilesX;
+            var starts = _grid.TileStarts;
+            var binned = _grid.Binned;
+            var xMin = inner.xMin;
+            var xMax = inner.xMax;
+            var yMin = inner.yMin;
+            var yMax = inner.yMax;
+            var widthPx = 2f * _half * k;
+            for (var ty = ty0; ty <= ty1; ty++)
             {
-                var c = _palette[s.Id - 1];
-                c.a = _alpha;
-                var p0 = new Vector2(ox + s.X0 * sx, oy + s.Y0 * sy);
-                var p1 = new Vector2(ox + s.X1 * sx, oy + s.Y1 * sy);
-                // Clipped to the map image shrunk by half the line (the quads are geometry: nothing else clips them).
-                var inner = new Rect(r.xMin + _half, r.yMin + _half, r.width - 2f * _half, r.height - 2f * _half);
-                var clipped = !inner.Contains(p0) || !inner.Contains(p1);
-                if (!MapFilterMath.Clip(inner, ref p0, ref p1)) continue;
-                // Quad along the segment, widened by half the line on every side (ends overlap: diagonal / straight
-                // pieces of one contour join without gaps).
-                var dir = p1 - p0;
-                var len = dir.magnitude;
-                if (len < 1e-4f) continue;
-                dir *= _half / len;
-                var nrm = new Vector2(-dir.y, dir.x);
-                var i = vh.currentVertCount;
-                vh.AddVert(p0 - dir - nrm, c, Vector4.zero);
-                vh.AddVert(p0 - dir + nrm, c, Vector4.zero);
-                vh.AddVert(p1 + dir + nrm, c, Vector4.zero);
-                vh.AddVert(p1 + dir - nrm, c, Vector4.zero);
-                vh.AddTriangle(i, i + 1, i + 2);
-                vh.AddTriangle(i + 2, i + 3, i);
-                Quads++;
-                if (!clipped) thin = Mathf.Min(thin, 2f * _half * k);
+                var rowBase = ty * tilesX;
+                for (var tx = tx0; tx <= tx1; tx++)
+                {
+                    var tile = rowBase + tx;
+                    var end = starts[tile + 1];
+                    for (var idx = starts[tile]; idx < end; idx++)
+                    {
+                        var s = binned[idx];
+                        // Fast texel-space AABB reject (X0 <= X1 guaranteed by MapFilterMath.Add).
+                        if (s.X1 < visX0 || s.X0 > visX1) continue;
+                        if (s.Y0 <= s.Y1 ? (s.Y1 < visY0 || s.Y0 > visY1) : (s.Y0 < visY0 || s.Y1 > visY1)) continue;
+                        var p0 = new Vector2(ox + s.X0 * sx, oy + s.Y0 * sy);
+                        var p1 = new Vector2(ox + s.X1 * sx, oy + s.Y1 * sy);
+                        var inside = p0.x >= xMin && p0.x <= xMax && p0.y >= yMin && p0.y <= yMax
+                            && p1.x >= xMin && p1.x <= xMax && p1.y >= yMin && p1.y <= yMax;
+                        if (!inside && !MapFilterMath.Clip(inner, ref p0, ref p1)) continue;
+                        // Quad along the segment, widened by half the line on every side (ends overlap: diagonal / straight
+                        // pieces of one contour join without gaps).
+                        var dir = p1 - p0;
+                        var len = dir.magnitude;
+                        if (len < 1e-4f) continue;
+                        var c = _palette[s.Id - 1];
+                        c.a = _alpha;
+                        dir *= _half / len;
+                        var nrm = new Vector2(-dir.y, dir.x);
+                        var i = vh.currentVertCount;
+                        vh.AddVert(p0 - dir - nrm, c, Vector4.zero);
+                        vh.AddVert(p0 - dir + nrm, c, Vector4.zero);
+                        vh.AddVert(p1 + dir + nrm, c, Vector4.zero);
+                        vh.AddVert(p1 + dir - nrm, c, Vector4.zero);
+                        vh.AddTriangle(i, i + 1, i + 2);
+                        vh.AddTriangle(i + 2, i + 3, i);
+                        Quads++;
+                        if (inside && widthPx < thin) thin = widthPx;
+                    }
+                }
             }
             MeasuredPx = thin < float.MaxValue ? thin : 0f;
         }

@@ -161,7 +161,7 @@ namespace Morgott.UI.WorldHud
             if (!_built) BuildUi();
 
             var key = DeathRecapConfig.ToggleKey != null ? DeathRecapConfig.ToggleKey.Value : KeyCode.H;
-            var lang = Localization.instance != null ? Localization.instance.GetSelectedLanguage() : null;
+            var lang = Words.Language;
             var themeRev = ThemeTokens.Revision;
 
             if (!_visible)
@@ -181,7 +181,7 @@ namespace Morgott.UI.WorldHud
 
             var trigger = buf.Trigger;
             var needsRefresh = buf.Version != _lastVersion
-                || !ReferenceEquals(lang, _lastLang)
+                || !string.Equals(lang, _lastLang, StringComparison.Ordinal)
                 || key != _lastToggleKey;
 
             if (needsRefresh)

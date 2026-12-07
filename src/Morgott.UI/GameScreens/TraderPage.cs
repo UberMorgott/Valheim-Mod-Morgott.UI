@@ -43,6 +43,20 @@ namespace Morgott.UI.GameScreens
         private TMP_Text _goods;
         private string _goodsText;
         private HildirBoard _hildir; // Hildir's contract board in the right zone (her TemperPanel is gone, Morgott.EpicLoot 0.5.19)
+        private RectTransform _border1, _bkg;
+        private bool _layoutDirty = true;
+        private Vector2 _lastCanvasSize;
+        private float _lastSkinScale = -1f, _lastU;
+        private int _lastThemeRev = -1, _lastItemCount = -1;
+        private Trader _lastTrader;
+        private Transform _lastMod;
+        private bool _lastHildir, _lastHasCurrencies;
+        private Box _lastRight;
+        private readonly List<RectTransform> _chromeScratch = new List<RectTransform>(32);
+        private readonly List<RuneWindowHeader> _headerScratch = new List<RuneWindowHeader>(4);
+        private static readonly string[] StoreRowTextNames = { "name", "price" };
+        private static readonly string[] ElRowIconNames = { "MagicBG", "Icon" };
+        private static readonly string[] ElRowPriceNames = { "Price", "Rewards" };
 
         public static void Ensure(StoreGui s)
         {
@@ -55,11 +69,15 @@ namespace Morgott.UI.GameScreens
             p._page = InfoPage.Ensure(store, store, null, s.Hide);
         }
 
+        private void OnEnable() => _layoutDirty = true;
+
         private void OnDisable()
         {
+            _layoutDirty = true;
             foreach (var go in _gated)
                 if (go) RenderGate.Set(go, Gate, false);
             _gated.Clear();
+            foreach (var m in _mods.Values) { m.ChromeModChildren = -1; m.ChromeFrameChildren = -1; }
             _hildir?.Hide();
         }
 
@@ -93,6 +111,15 @@ namespace Morgott.UI.GameScreens
                 lr.pivot = new Vector2(lr.pivot.x, 1f);
                 lr.anchoredPosition = new Vector2(lr.anchoredPosition.x, 0f);
             }
+            _border1 = Child("border (1)");
+            _bkg = Child("bkg");
+            // Prepare store row height & spacing upfront so the first FillList already spaces rows correctly.
+            if (_gui.m_listElement && _gui.m_listElement.transform is RectTransform et)
+            {
+                var h = T("size.trader.store.row", 80f);
+                et.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, h);
+                _gui.m_itemSpacing = h + 8f;
+            }
         }
 
         private RectTransform Child(string name) => _store.Find(name) as RectTransform;
@@ -100,8 +127,13 @@ namespace Morgott.UI.GameScreens
         // The mod panel shown now (Haldor's board / Hildir's temper panel), null for vanilla-only traders.
         private Transform ModPanel()
         {
-            foreach (Transform c in _gui.transform)
+            var parent = _gui.transform;
+            var count = parent.childCount;
+            for (var i = 0; i < count; i++)
+            {
+                var c = parent.GetChild(i);
                 if (c != _store && c.gameObject.activeSelf && (c.name == "MerchantPanel" || c.name == "TemperPanel")) return c;
+            }
             return null;
         }
 
@@ -110,6 +142,43 @@ namespace Morgott.UI.GameScreens
             if (!_canvas || !_page || !_gui) return;
             if (_list == null && _buy == null) Measure();
             if (!_header) _header = _store.GetComponentInChildren<RuneWindowHeader>(true) ?? RuneWindowHeader.Ensure(_store, "page.store");
+            var mod = ModPanel();
+            var board = mod && mod.name == "MerchantPanel";
+            IHildirContracts contracts = null;
+            var hildir = !mod && HildirBoard.For(_gui, out contracts);
+            var currencies = mod ? mod.Find("Currencies") as RectTransform : null;
+            var hasCurrencies = (bool)currencies;
+            var inv = InventorySkin.Instance;
+            var skinScale = inv ? inv.SkinScaleValue : 1f;
+            var full = InfoPage.Full(_canvas);
+            var canvasSize = new Vector2(full.W, full.H);
+            var themeRev = ThemeTokens.Revision;
+            var itemCount = _gui.m_itemList != null ? _gui.m_itemList.Count : 0;
+            var modBehind = mod && mod.GetSiblingIndex() < _store.GetSiblingIndex();
+
+            if (!_layoutDirty && !modBehind && canvasSize == _lastCanvasSize && Mathf.Approximately(skinScale, _lastSkinScale)
+                && themeRev == _lastThemeRev && itemCount == _lastItemCount && _gui.m_trader == _lastTrader
+                && mod == _lastMod && hildir == _lastHildir && hasCurrencies == _lastHasCurrencies)
+            {
+                if (hildir && _hildir != null) _hildir.Layout(_canvas, _lastRight, _lastU, contracts);
+                else if (mod && _mods.TryGetValue(mod, out var cachedMod))
+                {
+                    Chrome(mod, cachedMod);
+                    if (board) RefreshBoardRows(cachedMod);
+                }
+                return;
+            }
+
+            _layoutDirty = false;
+            _lastCanvasSize = canvasSize;
+            _lastSkinScale = skinScale;
+            _lastThemeRev = themeRev;
+            _lastItemCount = itemCount;
+            _lastTrader = _gui.m_trader;
+            _lastMod = mod;
+            _lastHildir = hildir;
+            _lastHasCurrencies = hasCurrencies;
+
             // The trader's name; vanilla's own topic text where it has none (Bog Witch showed "-", run 20261107-154027).
             if (_header && _gui.m_trader)
                 _header.Text(!string.IsNullOrEmpty(_gui.m_trader.m_name) ? _gui.m_trader.m_name : _topic && _topic.TryGetComponent<TMPro.TMP_Text>(out var tt) ? tt.text : "");
@@ -121,30 +190,25 @@ namespace Morgott.UI.GameScreens
             // The vanilla backgrounds (their Morgott.UI panel stack = the page's opaque backing) draw first: vanilla's
             // "border (1)" is a frame drawn over the window, and as the page backing it covered the window header and the
             // Sell panel (run 20261107-143240 overdraw-tradepage covered=11).
-            foreach (var n in new[] { "border (1)", "bkg" })
-                if (Child(n) is RectTransform bg && bg.GetSiblingIndex() != 1) bg.SetSiblingIndex(1);
+            if (_border1 && _border1.GetSiblingIndex() != 1) _border1.SetSiblingIndex(1);
+            if (_bkg && _bkg.GetSiblingIndex() != 1) _bkg.SetSiblingIndex(1);
             // The window header face right after the page backing ("border (1)"; it followed "bkg" and stayed under the
             // backing, runs 20261107-144822 / -145553 overdraw covered RuneSkinWindowFace).
-            if (_header) _header.DrawAfter = Child("border (1)");
-            var mod = ModPanel();
-            var board = mod && mod.name == "MerchantPanel";
-            IHildirContracts contracts = null;
-            var hildir = !mod && HildirBoard.For(_gui, out contracts);
-            var currencies = mod ? mod.Find("Currencies") as RectTransform : null;
-            var u = InfoPage.Full(_canvas).H / 1080f;
+            if (_header) _header.DrawAfter = _border1;
+            var u = full.H / 1080f;
+            _lastU = u;
             // Top bar between the name banner and the Esc cap: coin purse / mod currencies + sundial (mockup 04).
-            var bar = new Box(InfoPage.Full(_canvas).W - (155f + 24f + 470f) * u, 30f * u, 470f * u, 56f * u); // left of the Esc cap (InfoPage.Layout: W - 155)
+            var bar = new Box(full.W - (155f + 24f + 470f) * u, 30f * u, 470f * u, 56f * u); // left of the Esc cap (InfoPage.Layout: W - 155)
             _page.NameX = 726f;
             _page.NameRightReserve = 470f + 24f + 26f;
-            var inv = InventorySkin.Instance;
-            var body = _page.Layout(inv ? inv.SkinScaleValue : 1f, _header);
-            if (body.IsEmpty) return;
+            var body = _page.Layout(skinScale, _header);
+            if (body.IsEmpty) { _layoutDirty = true; return; }
             // Mockup v2 body: x 48..1872, y 210 (under the title plaque) .. 1022.
-            var full = InfoPage.Full(_canvas);
             body = new Box(48f * u, 210f * u, Mathf.Max(0f, full.W - 96f * u), Mathf.Max(0f, full.H - 268f * u));
             ElPageMath.Trader(body, mod || hildir, out var col, out var right, hildir ? ElPageMath.HildirStoreShare : ElPageMath.StoreShare);
+            _lastRight = right;
             // Right after the page backing ("border (1)") and the header face that follows it, under the store widgets.
-            if (_storeWell != null && _storeWell.Fill && (Child(RuneWindowHeader.FaceName) ?? Child("border (1)")) is RectTransform pb)
+            if (_storeWell != null && _storeWell.Fill && (Child(RuneWindowHeader.FaceName) ?? _border1) is RectTransform pb)
                 _storeWell.First(_storeWell.Fill.transform.GetSiblingIndex() > pb.GetSiblingIndex() ? pb.GetSiblingIndex() + 1 : pb.GetSiblingIndex());
             _storeWell?.Place(_canvas, new Box(col.X - 12f * u, col.Y, col.W + 24f * u, col.H + 12f * u), true);
             // One key-cap frame behind the top-bar currencies (mockup 04 currency caps).
@@ -178,7 +242,7 @@ namespace Morgott.UI.GameScreens
             // the opaque store and gated by CoverCull there).
             if (mod.GetSiblingIndex() < _store.GetSiblingIndex()) mod.SetSiblingIndex(_store.GetSiblingIndex());
             if (!_mods.TryGetValue(mod, out var m)) _mods[mod] = m = Capture(mod);
-            Chrome(mod);
+            Chrome(mod, m);
             if (board && m.Sections.Count == Sections.Length)
             {
                 // The board's own box spans the right zone first (its input blocker / dialogs follow it), then its sections.
@@ -219,6 +283,31 @@ namespace Morgott.UI.GameScreens
             public List<PagePart> CurrencyParts = new List<PagePart>();
             public readonly List<PagePart> Sections = new List<PagePart>();
             public readonly List<List<PagePart>> SectionKids = new List<List<PagePart>>();
+            public readonly List<(RectTransform List, bool Wide)> BoardLists = new List<(RectTransform, bool)>(5);
+            public int ChromeModChildren = -1, ChromeFrameChildren = -1;
+        }
+
+        // Fast steady-frame check: style only newly instantiated Epic Loot rows (after a purchase / reroll / claim).
+        private static void RefreshBoardRows(Mod m)
+        {
+            var wideH = T("size.trader.row.wide", 52f);
+            var normH = T("size.trader.row", 48f);
+            for (var i = 0; i < m.BoardLists.Count; i++)
+            {
+                var (list, wide) = m.BoardLists[i];
+                if (!list) continue;
+                var rowH = wide ? wideH : normH;
+                var count = list.childCount;
+                for (var c = 0; c < count; c++)
+                {
+                    var r = list.GetChild(c);
+                    if (r is RectTransform rt && r.gameObject.activeSelf && r.TryGetComponent<LayoutElement>(out var le) && !Mathf.Approximately(le.minHeight, rowH))
+                    {
+                        le.minHeight = rowH;
+                        Row(rt, wide);
+                    }
+                }
+            }
         }
 
         private readonly Dictionary<Transform, Mod> _mods = new Dictionary<Transform, Mod>();
@@ -290,7 +379,8 @@ namespace Morgott.UI.GameScreens
             var claim = Kid(kids, "ClaimLabel");
             At(claim, Next(list, ref y, sub, 2f * u), u);
             At(Kid(kids, "ClaimableBountiesPanel"), new Box(list.X, y, list.W, Mathf.Max(0f, list.Bottom - y)), u);
-            foreach (var l in new[] { avail, claim }) Font(l?.Rt, Mathf.RoundToInt(T("size.trader.text", 18f)), TextAnchor.MiddleCenter);
+            Font(avail?.Rt, Mathf.RoundToInt(T("size.trader.text", 18f)), TextAnchor.MiddleCenter);
+            Font(claim?.Rt, Mathf.RoundToInt(T("size.trader.text", 18f)), TextAnchor.MiddleCenter);
             Rows(Kid(kids, "AvailableBountiesPanel")?.Rt, T("size.trader.row", 48f), 1);
             Rows(Kid(kids, "ClaimableBountiesPanel")?.Rt, T("size.trader.row.wide", 52f), 1);
             var x = act.H + 8f * u; // the abandon icon button right of the claim plate
@@ -372,7 +462,7 @@ namespace Morgott.UI.GameScreens
         {
             var text = Mathf.RoundToInt(wide ? T("size.trader.text.wide", 20f) : T("size.trader.text", 18f));
             var ics = wide ? 40f : 36f;
-            foreach (var n in new[] { "MagicBG", "Icon" })
+            foreach (var n in ElRowIconNames)
                 if (r.Find(n) is RectTransform ic) Anchored(ic, new Vector2(0f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(6f + ics / 2f, 0f), new Vector2(ics, ics));
             var right = 8f;
             if (r.Find("Purchased") is RectTransform bought && bought.gameObject.activeSelf)
@@ -381,7 +471,7 @@ namespace Morgott.UI.GameScreens
                 Zone(bought, 96f, right);
                 right += 104f;
             }
-            foreach (var n in new[] { "Price", "Rewards" })
+            foreach (var n in ElRowPriceNames)
                 if (r.Find(n) is RectTransform price && price.TryGetComponent<HorizontalLayoutGroup>(out var h))
                 {
                     var w = Amounts(price, h, text);
@@ -471,27 +561,55 @@ namespace Morgott.UI.GameScreens
         }
 
         // Vanilla's stock rows across the list at size.trader.store.row px: the template takes the size + layout, the
-        // pitch is vanilla's own m_itemSpacing, and FillList re-clones the rows (StoreGui.FillList centres a row by
-        // (list width - row width) / 2, so the margin stays even).
+        // pitch is vanilla's own m_itemSpacing, and already-created rows are resized / repositioned in place (no second
+        // FillList destroy + instantiate pass on open).
         private void StoreRows()
         {
             if (!_gui.m_listElement || !(_gui.m_listElement.transform is RectTransform t) || !_gui.m_listRoot || !_gui.m_trader) return;
             var h = T("size.trader.store.row", 80f);
             var w = _gui.m_listRoot.rect.width - 16f;
-            if (w <= 1f || (Mathf.Abs(t.rect.width - w) < 0.5f && Mathf.Abs(t.rect.height - h) < 0.5f)) return;
-            t.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, w);
-            t.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, h);
-            _gui.m_itemSpacing = h + 8f;
+            if (w <= 1f) return;
             var size = T("size.trader.store.text", 24f);
+            var spacing = h + 8f;
+            var templateChanged = Mathf.Abs(t.rect.width - w) >= 0.5f || Mathf.Abs(t.rect.height - h) >= 0.5f || !Mathf.Approximately(_gui.m_itemSpacing, spacing);
+            if (templateChanged)
+            {
+                StyleStoreRow(t, w, h, size);
+                _gui.m_itemSpacing = spacing;
+            }
+            var items = _gui.m_itemList;
+            if (items == null || items.Count == 0) return;
+            var margin = (_gui.m_listRoot.rect.width - w) * 0.5f;
+            var totalH = Mathf.Max(_gui.m_itemlistBaseSize, items.Count * spacing);
+            if (Mathf.Abs(_gui.m_listRoot.rect.height - totalH) > 0.5f)
+                _gui.m_listRoot.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, totalH);
+            for (var i = 0; i < items.Count; i++)
+            {
+                var go = items[i];
+                if (!go || !(go.transform is RectTransform rt)) continue;
+                if (templateChanged || Mathf.Abs(rt.rect.width - w) >= 0.5f || Mathf.Abs(rt.rect.height - h) >= 0.5f)
+                    StyleStoreRow(rt, w, h, size);
+                var pos = new Vector2(margin, -i * spacing - margin);
+                if ((rt.anchoredPosition - pos).sqrMagnitude > 0.01f) rt.anchoredPosition = pos;
+            }
+        }
+
+        private static void StyleStoreRow(RectTransform t, float w, float h, float size)
+        {
+            if (Mathf.Abs(t.rect.width - w) >= 0.5f) t.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, w);
+            if (Mathf.Abs(t.rect.height - h) >= 0.5f) t.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, h);
             if (t.Find("icon") is RectTransform icon) Anchored(icon, new Vector2(0f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(40f, 0f), new Vector2(56f, 56f));
             var coin = t.Find("coin_bkg") as RectTransform;
             if (coin)
             {
                 Anchored(coin, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-14f, 0f), new Vector2(110f, 32f));
-                foreach (var img in coin.GetComponentsInChildren<Image>(true))
-                    if (img.transform != coin) Anchored(img.rectTransform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(26f, 26f));
+                for (var c = 0; c < coin.childCount; c++)
+                    if (coin.GetChild(c) is RectTransform cr && cr.TryGetComponent<Image>(out _))
+                        Anchored(cr, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(26f, 26f));
             }
-            foreach (var n in new[] { "name", "price" })
+            for (var k = 0; k < StoreRowTextNames.Length; k++)
+            {
+                var n = StoreRowTextNames[k];
                 if (Utils.FindChild(t, n) is Transform c && c.TryGetComponent<TMP_Text>(out var label))
                 {
                     OwnFit.Claim(label); // fixed px size; the global row inset rule would re-fit it
@@ -499,13 +617,14 @@ namespace Morgott.UI.GameScreens
                     if (n == "name") Span(rt, 0f, 1f, 84f, coin ? 132f : 14f, 0f, 0f);
                     else Span(rt, 0f, 1f, 32f, 0f, 0f, 0f);
                     if (label.enableAutoSizing) label.enableAutoSizing = false;
-                    label.fontSize = size;
+                    if (Mathf.Abs(label.fontSize - size) > 0.05f) label.fontSize = size;
                     // A long name takes a second line (Hildir mockup 2026-11-24: "Простая фиолетовая / шапка"), the price one.
-                    label.textWrappingMode = n == "name" ? TextWrappingModes.Normal : TextWrappingModes.NoWrap;
-                    label.overflowMode = TextOverflowModes.Ellipsis;
-                    label.alignment = TextAlignmentOptions.MidlineLeft; // the number right after its coin (mockup v2)
+                    var wrap = n == "name" ? TextWrappingModes.Normal : TextWrappingModes.NoWrap;
+                    if (label.textWrappingMode != wrap) label.textWrappingMode = wrap;
+                    if (label.overflowMode != TextOverflowModes.Ellipsis) label.overflowMode = TextOverflowModes.Ellipsis;
+                    if (label.alignment != TextAlignmentOptions.MidlineLeft) label.alignment = TextAlignmentOptions.MidlineLeft; // the number right after its coin (mockup v2)
                 }
-            _gui.FillList();
+            }
         }
 
         // Between x left and `right` from the right edge, over the row's y band [y0, y1] (shares), insets in px.
@@ -575,7 +694,18 @@ namespace Morgott.UI.GameScreens
                 if (mod.Find(n) is RectTransform s && PagePart.Of(_canvas, s) is PagePart p)
                 {
                     m.Sections.Add(p);
-                    m.SectionKids.Add(PagePart.Children(_canvas, s));
+                    var sk = PagePart.Children(_canvas, s);
+                    m.SectionKids.Add(sk);
+                    var wide = n == "SecretStash";
+                    if (n == "Bounties")
+                    {
+                        if (Kid(sk, "AvailableBountiesPanel")?.Rt?.Find("ItemList") is RectTransform al) m.BoardLists.Add((al, false));
+                        if (Kid(sk, "ClaimableBountiesPanel")?.Rt?.Find("ItemList") is RectTransform cl) m.BoardLists.Add((cl, true));
+                    }
+                    else if (Kid(sk, "Panel")?.Rt?.Find("ItemList") is RectTransform pl)
+                    {
+                        m.BoardLists.Add((pl, wide));
+                    }
                 }
             m.CurrencyParts = PagePart.Children(_canvas, mod.Find("Currencies"));
             m.Sundial = PagePart.Of(_canvas, mod.Find("Sundial") as RectTransform);
@@ -594,29 +724,54 @@ namespace Morgott.UI.GameScreens
         // The mod panel's own window chrome on the page: the board's whole Morgott.UI stack (the wells frame its sections),
         // the temper panel's window header only (its frame stays; the header plate overlapped its column heads, run
         // 20261107-143240). The page title names the trader.
-        private void Chrome(Transform mod)
+        private void Chrome(Transform mod, Mod m)
         {
+            var frame = mod.Find("Frame");
+            var modCount = mod.childCount;
+            var frameCount = frame ? frame.childCount : -1;
+            if (m.ChromeModChildren == modCount && m.ChromeFrameChildren == frameCount) return;
+            m.ChromeModChildren = modCount;
+            m.ChromeFrameChildren = frameCount;
             // Both panels' own stacks (also the temper panel's on its "Frame" child: a second page frame inside the page,
             // run 20261107-152301); a page well frames the temper panel instead.
             // Epic Loot's move handle: the page is not movable.
-            foreach (var t in mod.GetComponentsInChildren<RectTransform>(true))
-                if (t.name == Compat.ModCompat.EpicLootDragHandle && !_gated.Contains(t.gameObject))
+            _chromeScratch.Clear();
+            mod.GetComponentsInChildren(true, _chromeScratch);
+            for (var i = 0; i < _chromeScratch.Count; i++)
+            {
+                var t = _chromeScratch[i];
+                if (t && t.name == Compat.ModCompat.EpicLootDragHandle && !_gated.Contains(t.gameObject))
                 {
                     RenderGate.Set(t.gameObject, Gate, true);
                     _gated.Add(t.gameObject);
                 }
+            }
+            _chromeScratch.Clear();
             // The board's own (gated) window header mirrored the top-left section title (Тайник) and so switched it
             // off (RuneWindowHeader.Refresh): a static title releases it; the page names the trader anyway.
             if (mod.name == "MerchantPanel")
-                foreach (var h in mod.GetComponentsInChildren<RuneWindowHeader>(true)) h.Text(h.TitleText);
-            foreach (var host in new[] { mod, mod.Find("Frame") })
-                if (host)
-                    foreach (Transform c in host)
-                        if (c.name.StartsWith("RuneSkin", System.StringComparison.Ordinal) && !_gated.Contains(c.gameObject))
-                        {
-                            RenderGate.Set(c.gameObject, Gate, true);
-                            _gated.Add(c.gameObject);
-                        }
+            {
+                _headerScratch.Clear();
+                mod.GetComponentsInChildren(true, _headerScratch);
+                for (var i = 0; i < _headerScratch.Count; i++) _headerScratch[i].Text(_headerScratch[i].TitleText);
+                _headerScratch.Clear();
+            }
+            GateRuneChildren(mod);
+            if (frame) GateRuneChildren(frame);
+        }
+
+        private void GateRuneChildren(Transform host)
+        {
+            var count = host.childCount;
+            for (var i = 0; i < count; i++)
+            {
+                var c = host.GetChild(i);
+                if (c.name.StartsWith("RuneSkin", System.StringComparison.Ordinal) && !_gated.Contains(c.gameObject))
+                {
+                    RenderGate.Set(c.gameObject, Gate, true);
+                    _gated.Add(c.gameObject);
+                }
+            }
         }
         // The vanilla coin purse duplicates the mod panel's own coin count: hidden while that panel shows one.
         private void Hide(GameObject coins, Transform currencies)

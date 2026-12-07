@@ -43,7 +43,7 @@ namespace Morgott.UI.StationQueue
         /// <summary>Harness: why the window last closed or failed to open ("" = never).</summary>
         public static string LastCloseReason { get; private set; } = "";
         public static void OpenEditor(int index) { if (_instance && IsOpen) _instance.EditorOpen(index, null); }
-        public static string StatusLine => !IsOpen ? "" : _instance._multi.gameObject.activeSelf ? _instance._mStatus.text : _instance._sStatus.text;
+        public static string StatusLine => !IsOpen ? "" : _instance._multi && _instance._multi.gameObject.activeSelf ? _instance._mStatus.text : _instance._sStatus ? _instance._sStatus.text : "";
         public static int DraggingCard => _instance ? _instance._dragCard : -1;
 
         /// <summary>Harness: "" when the open window is on screen, else why not (state checks alone passed while nothing
@@ -63,7 +63,8 @@ namespace Morgott.UI.StationQueue
                 var hudHost = Hud.instance && Hud.instance.m_rootObject ? Hud.instance.m_rootObject.transform : null;
                 if (hudHost && !root.IsChildOf(hudHost)) return "not under the HUD root (" + hudHost.name + ")";
                 if (Hud.instance && !Hud.instance.IsVisible()) return "HUD hidden";
-                var panel = _instance._editing ? _instance._editor : _instance._multi.gameObject.activeSelf ? _instance._multi : _instance._single;
+                var panel = _instance._editing ? _instance._editor : _instance._multi && _instance._multi.gameObject.activeSelf ? _instance._multi : _instance._single;
+                if (!panel) return "panel not built";
                 var canvas = root.GetComponentInParent<Canvas>();
                 var cam = canvas && canvas.rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay ? canvas.rootCanvas.worldCamera : null;
                 var corners = new Vector3[4];
@@ -92,8 +93,17 @@ namespace Morgott.UI.StationQueue
         private IStationQueue _queue;
         private float _nextPoll, _nextRead;
         private Component _station;
+        private readonly List<Renderer> _stationRenderers = new List<Renderer>(16);
+        private string _tipLang;
         private readonly StationQueueState _state = new StationQueueState();
         private readonly Dictionary<string, ItemDrop> _items = new Dictionary<string, ItemDrop>(StringComparer.Ordinal);
+        private readonly List<StationQueueInput> _knownBuf = new List<StationQueueInput>(32);
+        private readonly List<ItemDrop> _displayBuf = new List<ItemDrop>(32);
+        private readonly List<ItemDrop> _foodBuf = new List<ItemDrop>(32);
+        private readonly List<FoodInputInfo> _foodInfoBuf = new List<FoodInputInfo>(32);
+        private readonly List<int> _orderBuf = new List<int>(32);
+        private int _hexRev = -1;
+        private string _subHex, _missingHex, _hpHex, _stamHex, _eitrHex;
         private int _inScroll, _cardScroll;
         private int _dragCard = -1, _hoverCard = -1;
         private string _dragItem;
@@ -391,6 +401,23 @@ namespace Morgott.UI.StationQueue
         private static Color FoodStam => ThemeTokens.GetColor("color.hud.stamina", Hex("#E3B23C"));
         private static Color FoodEitr => ThemeTokens.GetColor("color.craft.stat.eitr", Hex("#6FB6FF"));
         private static Color Dim => new Color(0.24f, 0.51f, 0.56f, 0.55f);
+        private void RefreshHexCache()
+        {
+            var rev = ThemeTokens.Revision;
+            if (_hexRev == rev) return;
+            _hexRev = rev;
+            _subHex = ColorUtility.ToHtmlStringRGB(Sub);
+            _missingHex = ColorUtility.ToHtmlStringRGB(Missing);
+            _hpHex = ColorUtility.ToHtmlStringRGB(FoodHp);
+            _stamHex = ColorUtility.ToHtmlStringRGB(FoodStam);
+            _eitrHex = ColorUtility.ToHtmlStringRGB(FoodEitr);
+        }
+
+        private static void SetText(TMP_Text t, string s)
+        {
+            if (t && !string.Equals(t.text, s, StringComparison.Ordinal)) t.text = s;
+        }
+
         private static string W(string key) => Words.Get("$ui_sq_" + key);
 
         private static GameObject TooltipPrefab()
@@ -540,9 +567,16 @@ namespace Morgott.UI.StationQueue
                 return;
             }
             var p = Player.m_localPlayer;
-            var why = !_station ? "station gone" : !p ? "no player" : p.IsDead() ? "player dead" :
-                !StationQueueMath.KeepsOpen(Surface(p, _station), p.m_maxInteractDistance) ? $"out of reach: surface {Surface(p, _station).ToString("0.0", CultureInfo.InvariantCulture)} m > {(p.m_maxInteractDistance + StationQueueMath.ReachMargin).ToString("0.0", CultureInfo.InvariantCulture)} m" :
-                InventoryGui.IsVisible() ? "inventory open" : Minimap.IsOpen() ? "map open" : Menu.IsVisible() ? "menu open" : null;
+            string why;
+            if (!_station) why = "station gone";
+            else if (!p) why = "no player";
+            else if (p.IsDead()) why = "player dead";
+            else
+            {
+                var dist = Surface(p, _station);
+                why = !StationQueueMath.KeepsOpen(dist, p.m_maxInteractDistance) ? $"out of reach: surface {dist.ToString("0.0", CultureInfo.InvariantCulture)} m > {(p.m_maxInteractDistance + StationQueueMath.ReachMargin).ToString("0.0", CultureInfo.InvariantCulture)} m" :
+                    InventoryGui.IsVisible() ? "inventory open" : Minimap.IsOpen() ? "map open" : Menu.IsVisible() ? "menu open" : null;
+            }
             if (why != null)
             {
                 Hide(why);
@@ -551,10 +585,11 @@ namespace Morgott.UI.StationQueue
             var searchFocused = SearchFocusedThisFrame();
             var typing = AnyFieldFocusedThisFrame();
             BlockInput(typing);
+            var pickerOpen = _picker && _picker.gameObject.activeSelf;
             if (ZInput.GetKeyDown(KeyCode.Escape, false))
             {
                 var hasText = _multi && _multi.gameObject.activeSelf && _inSearch && !string.IsNullOrEmpty(_inSearch.text);
-                switch (StationQueueMath.EscapeAction(_picker.gameObject.activeSelf, _editing, searchFocused, hasText))
+                switch (StationQueueMath.EscapeAction(pickerOpen, _editing, searchFocused, hasText))
                 {
                     case StationQueueKeyAction.ClosePicker: ClosePicker(); break;
                     case StationQueueKeyAction.CloseEditor: EditorClose(); break;
@@ -565,7 +600,7 @@ namespace Morgott.UI.StationQueue
             }
             if (ZInput.GetKeyDown(KeyCode.Return, false) || ZInput.GetKeyDown(KeyCode.KeypadEnter, false))
             {
-                switch (StationQueueMath.EnterAction(_picker.gameObject.activeSelf, _editing, searchFocused))
+                switch (StationQueueMath.EnterAction(pickerOpen, _editing, searchFocused))
                 {
                     case StationQueueKeyAction.PickFirst: PickerChoose(0); break; // Enter in the search = first match
                     case StationQueueKeyAction.SaveEditor: EditorSave(); break;
@@ -583,12 +618,15 @@ namespace Morgott.UI.StationQueue
 
         // Eye to the nearest point of the station's rendered bounds (its collider hull, near enough): vanilla hovers a station by its collider hit within m_maxInteractDistance
         // of the eye (Player.cs:4296), and a big station's centre lies metres behind that point.
-        private static float Surface(Player p, Component station)
+        private float Surface(Player p, Component station)
         {
             var eye = p.m_eye ? p.m_eye.position : p.transform.position;
             var best = float.MaxValue;
-            foreach (var r in station.GetComponentsInChildren<Renderer>())
+            for (var i = 0; i < _stationRenderers.Count; i++)
+            {
+                var r = _stationRenderers[i];
                 if (r && r.enabled) best = Mathf.Min(best, Vector3.Distance(eye, r.bounds.ClosestPoint(eye)));
+            }
             return best < float.MaxValue ? best : Vector3.Distance(eye, station.transform.position);
         }
 
@@ -612,12 +650,19 @@ namespace Morgott.UI.StationQueue
                 return;
             }
             _station = station;
+            _stationRenderers.Clear();
+            station.GetComponentsInChildren(false, _stationRenderers);
             _inScroll = _cardScroll = 0;
             _foodFilter = StationFoodFilter.All;
             _foodSort = StationFoodSort.Default;
             ClearInputSearch(refresh: false);
-            foreach (var r in _rows) r.TipItem = null;
-            foreach (var c in _cards) c.TipItem = null;
+            var lang = Words.Language;
+            if (!string.Equals(lang, _tipLang, StringComparison.Ordinal))
+            {
+                _tipLang = lang;
+                for (var i = 0; i < _rows.Count; i++) _rows[i].TipItem = null;
+                for (var i = 0; i < _cards.Count; i++) _cards[i].TipItem = null;
+            }
             _editing = false;
             _singleDraft = null;
             _dragCard = _hoverCard = -1; // a Hud destroyed mid-drag never ran Hide
@@ -641,6 +686,12 @@ namespace Morgott.UI.StationQueue
             BlockInput(false);
             if (_root && _root.gameObject.activeSelf) _closedFrame = Time.frameCount;
             _station = null;
+            _stationRenderers.Clear();
+            _knownBuf.Clear();
+            _displayBuf.Clear();
+            _foodBuf.Clear();
+            _foodInfoBuf.Clear();
+            _orderBuf.Clear();
             _editing = false;
             _singleDraft = null;
             _dragCard = -1;
@@ -749,10 +800,13 @@ namespace Morgott.UI.StationQueue
             // Keep _multi + _editor open while _editing is true even if a 1-input queue shrinks from 2 to 1.
             var single = StationQueueMath.IsSingle(_state.Inputs.Count, _state.MultiOnly, _state.Entries.Count, _editing);
             if (!single) _singleDraft = null;
+            if (single) EnsureSingle();
+            else EnsureMulti();
+            if (_editing) EnsureEditor();
             SetActive(_multi, !single);
             SetActive(_single, single);
             SetActive(_editorLayer, _editing);
-            SetActive(_multi.Find(HintsName), !_editing); // entry-editor.png: only the dialog's hints under it
+            if (_multi) SetActive(_multi.Find(HintsName), !_editing); // entry-editor.png: only the dialog's hints under it
             Stamp();
             if (!_editing && !single) ClosePicker();
             LastScreen = _editing ? "editor" : single ? "single" : "multi";
@@ -763,22 +817,27 @@ namespace Morgott.UI.StationQueue
 
         private void RefreshMulti()
         {
+            RefreshHexCache();
             Header(_multi).Text(Title(_state.Name));
             var first = !_state.MultiOnly && _state.Inputs.Count > 0 && _state.Inputs[0].Output ? _state.Inputs[0].Output : null;
-            _mStatus.text = StationQueueMath.Join(
+            SetText(_mStatus, StationQueueMath.Join(
                 StationQueueMath.Loaded(LoadedWord(), _state.Loaded, _state.Capacity, null),
                 first ? StationQueueMath.Format(W("output_net"), Name(first), StationQueueMath.Group(Net(first.name))) : null,
                 _state.Fuel ? Name(_state.Fuel) + " " + Mathf.FloorToInt(_state.FuelLevel) + "/" + _state.FuelMax : null, // as the single window's line
-                NetworkPart());
-            _mPause.text = _state.Paused ? W("resume") : W("pause");
+                NetworkPart()));
+            SetText(_mPause, _state.Paused ? W("resume") : W("pause"));
 
             // inputs: known only (0 in the network = dimmed), unknown hidden with a footer note
-            var known = new List<StationQueueInput>();
-            var displays = new List<ItemDrop>();
-            var foods = new List<ItemDrop>();
+            var known = _knownBuf;
+            var displays = _displayBuf;
+            var foods = _foodBuf;
+            known.Clear();
+            displays.Clear();
+            foods.Clear();
             var anyFood = false;
-            foreach (var i in _state.Inputs)
+            for (var n = 0; n < _state.Inputs.Count; n++)
             {
+                var i = _state.Inputs[n];
                 if (!i.Known || (!i.Item && !i.Output) || string.IsNullOrEmpty(i.Key)) continue;
                 var display = DisplayItem(i, i.Key);
                 var food = FoodItem(i, display);
@@ -808,7 +867,8 @@ namespace Morgott.UI.StationQueue
             List<int> order;
             if (_foodBarOn)
             {
-                var infos = new List<FoodInputInfo>(known.Count);
+                var infos = _foodInfoBuf;
+                infos.Clear();
                 for (var i = 0; i < known.Count; i++)
                 {
                     var displayName = Name(displays[i]);
@@ -821,7 +881,8 @@ namespace Morgott.UI.StationQueue
             }
             else
             {
-                order = new List<int>(known.Count);
+                order = _orderBuf;
+                order.Clear();
                 for (var i = 0; i < known.Count; i++)
                 {
                     if (!hasQuery || StationQueueMath.MatchesInput(Name(displays[i]), displays[i] ? displays[i].name : null, known[i].Key, EnglishName(displays[i]), query))
@@ -830,11 +891,11 @@ namespace Morgott.UI.StationQueue
             }
 
             _inScroll = Mathf.Clamp(_inScroll, 0, Mathf.Max(0, order.Count - visibleRows));
-            var subHex = ColorUtility.ToHtmlStringRGB(Sub);
-            var missingHex = ColorUtility.ToHtmlStringRGB(Missing);
-            var hpHex = ColorUtility.ToHtmlStringRGB(FoodHp);
-            var stamHex = ColorUtility.ToHtmlStringRGB(FoodStam);
-            var eitrHex = ColorUtility.ToHtmlStringRGB(FoodEitr);
+            var subHex = _subHex;
+            var missingHex = _missingHex;
+            var hpHex = _hpHex;
+            var stamHex = _stamHex;
+            var eitrHex = _eitrHex;
             var hpWord = W("food_hp");
             var stamWord = W("food_stam");
             var eitrWord = W("food_eitr");
@@ -862,31 +923,41 @@ namespace Morgott.UI.StationQueue
                 Put(row.Count, 284f, 0f, 60f, rowH);
                 Put(row.Rule, 84f, rowH + 1f, 316f, 1f);
                 row.Item = input.Key;
-                row.Icon.sprite = Icon(display);
-                row.Icon.enabled = row.Icon.sprite;
-                row.Badge.text = row.Count.text = StationQueueMath.Group(input.Network);
-                row.Name.richText = hasIng || hasFood;
+                var spr = Icon(display);
+                if (row.Icon.sprite != spr) row.Icon.sprite = spr;
+                var iconOn = (bool)spr;
+                if (row.Icon.enabled != iconOn) row.Icon.enabled = iconOn;
+                var countStr = StationQueueMath.Group(input.Network);
+                SetText(row.Badge, countStr);
+                SetText(row.Count, countStr);
+                var wantRich = hasIng || hasFood;
+                if (row.Name.richText != wantRich) row.Name.richText = wantRich;
+                float wantSize;
+                string wantName;
                 if (hasFood && hasIng)
                 {
-                    row.Name.fontSize = 16.5f;
-                    row.Name.text = title + "\n<size=13>" + foodLine + "</size>\n<size=12.5>" + FormatIngredients(input.Ingredients, subHex, missingHex) + "</size>";
+                    wantSize = 16.5f;
+                    wantName = title + "\n<size=13>" + foodLine + "</size>\n<size=12.5>" + FormatIngredients(input.Ingredients, subHex, missingHex) + "</size>";
                 }
                 else if (hasFood)
                 {
-                    row.Name.fontSize = 19f;
-                    row.Name.text = title + "\n<size=14>" + foodLine + "</size>";
+                    wantSize = 19f;
+                    wantName = title + "\n<size=14>" + foodLine + "</size>";
                 }
                 else if (hasIng)
                 {
-                    row.Name.fontSize = 18.5f;
-                    row.Name.text = title + "\n<size=14>" + FormatIngredients(input.Ingredients, subHex, missingHex) + "</size>";
+                    wantSize = 18.5f;
+                    wantName = title + "\n<size=14>" + FormatIngredients(input.Ingredients, subHex, missingHex) + "</size>";
                 }
                 else
                 {
-                    row.Name.fontSize = 21f;
-                    row.Name.text = title;
+                    wantSize = 21f;
+                    wantName = title;
                 }
-                row.Group.alpha = input.Network > 0 ? 1f : 0.5f;
+                if (!Mathf.Approximately(row.Name.fontSize, wantSize)) row.Name.fontSize = wantSize;
+                SetText(row.Name, wantName);
+                var wantAlpha = input.Network > 0 ? 1f : 0.5f;
+                if (!Mathf.Approximately(row.Group.alpha, wantAlpha)) row.Group.alpha = wantAlpha;
                 SetItemTooltip(row.Tip, ref row.TipItem, display);
             }
             SetActive(_mHidden, known.Count < _state.Inputs.Count);
@@ -1283,19 +1354,49 @@ namespace Morgott.UI.StationQueue
             _pRows.Clear();
             _headers.Clear();
             _serif.Clear();
+            _items.Clear();
+            _knownBuf.Clear();
+            _displayBuf.Clear();
+            _foodBuf.Clear();
+            _foodInfoBuf.Clear();
+            _orderBuf.Clear();
+            _multi = null;
+            _single = null;
+            _editorLayer = null;
+            _editor = null;
+            _picker = null;
             _inSearch = null;
             _inSearchClear = null;
+            _pSearch = null;
+            _sCount = _sKeepTarget = _sThreshold = null;
+            _eCount = _eKeepTarget = _eThreshold = null;
             _root = NewRect(RootName, host);
             Plugin.Log.LogInfo($"[StationQueue] window built under {Path(host)} (layer {host.gameObject.layer.ToString(CultureInfo.InvariantCulture)})");
             _root.SetAsLastSibling();
             Stretch(_root, 0f, 0f, 0f, 0f);
             _root.gameObject.SetActive(false);
             ModalLayer.Ensure(_root);
-            BuildMulti();
-            BuildSingle();
-            BuildEditor();
-            BuildPicker();
             return true;
+        }
+
+        private void EnsureMulti()
+        {
+            if (!_multi) BuildMulti();
+        }
+
+        private void EnsureSingle()
+        {
+            if (!_single) BuildSingle();
+        }
+
+        private void EnsureEditor()
+        {
+            if (!_editorLayer) BuildEditor();
+        }
+
+        private void EnsurePicker()
+        {
+            if (!_picker) BuildPicker();
         }
 
         private readonly Dictionary<RectTransform, RuneWindowHeader> _headers = new Dictionary<RectTransform, RuneWindowHeader>();
@@ -2071,6 +2172,7 @@ namespace Morgott.UI.StationQueue
         // Candidates: every item in the station network + the station's inputs, outputs and fuel (names sorted).
         private void OpenPicker(RectTransform anchor, Action<string> pick)
         {
+            EnsurePicker();
             if (_picker.gameObject.activeSelf) { ClosePicker(); return; }
             _pPick = pick;
             var set = new HashSet<string>(_state.Network.Keys, StringComparer.Ordinal);
@@ -2175,22 +2277,55 @@ namespace Morgott.UI.StationQueue
         // 2 units: every edge covers the same whole pixels at the game's scale (1.5 drew 2 px on one side, 1 on the other).
         private static Image[] Rim(Transform host) => OutlineFrame.Build(host, 2f);
 
-        // Dashed outline (drop zone): 10-unit dashes, 6-unit gaps.
+        // Dashed outline (drop zone): 10-unit dashes, 6-unit gaps, rendered as one MaskableGraphic mesh (0 child Images).
+        private sealed class DashBorder : MaskableGraphic
+        {
+            private const float Dash = 10f, Gap = 6f, T = 1.5f, Margin = 4f;
+
+            protected override void OnPopulateMesh(VertexHelper vh)
+            {
+                vh.Clear();
+                var r = GetPixelAdjustedRect();
+                var w = r.width;
+                var h = r.height;
+                if (w <= 2f * Margin || h <= 2f * Margin) return;
+                var c = (Color32)color;
+                for (var x = Margin; x < w - Margin; x += Dash + Gap)
+                {
+                    var len = Mathf.Min(Dash, w - Margin - x);
+                    Quad(vh, r.xMin + x, r.yMax - T, r.xMin + x + len, r.yMax, c);
+                    Quad(vh, r.xMin + x, r.yMin, r.xMin + x + len, r.yMin + T, c);
+                }
+                for (var y = Margin; y < h - Margin; y += Dash + Gap)
+                {
+                    var len = Mathf.Min(Dash, h - Margin - y);
+                    Quad(vh, r.xMin, r.yMax - y - len, r.xMin + T, r.yMax - y, c);
+                    Quad(vh, r.xMax - T, r.yMax - y - len, r.xMax, r.yMax - y, c);
+                }
+            }
+
+            private static void Quad(VertexHelper vh, float x0, float y0, float x1, float y1, Color32 c)
+            {
+                var i = vh.currentVertCount;
+                vh.AddVert(new Vector3(x0, y0), c, Vector2.zero);
+                vh.AddVert(new Vector3(x0, y1), c, Vector2.zero);
+                vh.AddVert(new Vector3(x1, y1), c, Vector2.zero);
+                vh.AddVert(new Vector3(x1, y0), c, Vector2.zero);
+                vh.AddTriangle(i, i + 1, i + 2);
+                vh.AddTriangle(i, i + 2, i + 3);
+            }
+        }
+
         private static void Dashes(RectTransform host, float w, float h, Color c)
         {
-            const float Dash = 10f, Gap = 6f, T = 1.5f;
-            for (var x = 4f; x < w - 4f; x += Dash + Gap)
-            {
-                var len = Mathf.Min(Dash, w - 4f - x);
-                Put(Rule(host, "DashT", c), x, 0f, len, T);
-                Put(Rule(host, "DashB", c), x, h - T, len, T);
-            }
-            for (var y = 4f; y < h - 4f; y += Dash + Gap)
-            {
-                var len = Mathf.Min(Dash, h - 4f - y);
-                Put(Rule(host, "DashL", c), 0f, y, T, len);
-                Put(Rule(host, "DashR", c), w - T, y, T, len);
-            }
+            var go = new GameObject("Dashes", typeof(RectTransform));
+            go.transform.SetParent(host, false);
+            go.layer = host.gameObject.layer;
+            var border = go.AddComponent<DashBorder>();
+            border.color = c;
+            border.raycastTarget = false;
+            Put(border, 0f, 0f, w, h);
+            DollCell.Mark(border, "content", "station queue dashed drop zone");
         }
 
         private const float BarInset = 3f;
@@ -2299,23 +2434,30 @@ namespace Morgott.UI.StationQueue
             if (c && c.gameObject.activeSelf != on) c.gameObject.SetActive(on);
         }
 
-        // Top-left box (y down) inside the parent.
+        // Top-left box (y down) inside the parent (change-only so 0.5 s refreshes skip layout dirtying).
         private static void Put(Component c, float x, float y, float w, float h)
         {
             var rt = (RectTransform)c.transform;
-            rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
-            rt.pivot = new Vector2(0f, 1f);
-            rt.anchoredPosition = new Vector2(x, -y);
-            rt.sizeDelta = new Vector2(w, h);
+            var tl = new Vector2(0f, 1f);
+            if (rt.anchorMin != tl) rt.anchorMin = tl;
+            if (rt.anchorMax != tl) rt.anchorMax = tl;
+            if (rt.pivot != tl) rt.pivot = tl;
+            var pos = new Vector2(x, -y);
+            if (rt.anchoredPosition != pos) rt.anchoredPosition = pos;
+            var sz = new Vector2(w, h);
+            if (rt.sizeDelta != sz) rt.sizeDelta = sz;
         }
 
         private static void Stretch(RectTransform rt, float left, float top, float right, float bottom)
         {
-            rt.anchorMin = Vector2.zero;
-            rt.anchorMax = Vector2.one;
-            rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.offsetMin = new Vector2(left, bottom);
-            rt.offsetMax = new Vector2(-right, -top);
+            if (rt.anchorMin != Vector2.zero) rt.anchorMin = Vector2.zero;
+            if (rt.anchorMax != Vector2.one) rt.anchorMax = Vector2.one;
+            var mid = new Vector2(0.5f, 0.5f);
+            if (rt.pivot != mid) rt.pivot = mid;
+            var min = new Vector2(left, bottom);
+            if (rt.offsetMin != min) rt.offsetMin = min;
+            var max = new Vector2(-right, -top);
+            if (rt.offsetMax != max) rt.offsetMax = max;
         }
     }
 

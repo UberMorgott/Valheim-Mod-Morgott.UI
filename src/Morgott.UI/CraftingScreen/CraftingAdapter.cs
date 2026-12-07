@@ -65,6 +65,20 @@ namespace Morgott.UI.CraftingScreen
             catch (System.Exception e) { Fault(e); }
         }
 
+        // Snapshot res_amount before ValheimPlus' SetupRequirement prefix rewrites fontSize/color so unchanged cells
+        // avoid a per-frame TMP mesh rebuild ping-pong.
+        [HarmonyPatch(typeof(InventoryGui), nameof(InventoryGui.SetupRequirement))]
+        [HarmonyPrefix]
+        [HarmonyPriority(Priority.First)]
+        private static void SetupRequirement_Prefix(UnityEngine.Transform elementRoot, bool craft, out CraftingSkin.AmountGuard __state)
+        {
+            __state = default;
+            var skin = CraftingSkin.Instance;
+            if (!skin || !craft || !elementRoot) return;
+            try { skin.SnapshotAmount(elementRoot, out __state); }
+            catch (System.Exception e) { Fault(e); }
+        }
+
         // Which requirement each cell shows (InventoryGui.SetupRequirement, :1744; ValheimPlus replaces its body, postfixes
         // still run): the cell stock (CraftingSkin.SocketState) reads it.
         [HarmonyPatch(typeof(InventoryGui), nameof(InventoryGui.SetupRequirement))]
@@ -72,13 +86,13 @@ namespace Morgott.UI.CraftingScreen
         // puts the full item tooltip in front of them.
         [HarmonyPostfix]
         [HarmonyAfter(Morgott.Core.Contracts.PatcherGuid)]
-        private static void SetupRequirement_Postfix(UnityEngine.Transform elementRoot, Piece.Requirement req, bool craft, int quality, int craftMultiplier, bool __result)
+        private static void SetupRequirement_Postfix(UnityEngine.Transform elementRoot, Piece.Requirement req, bool craft, int quality, int craftMultiplier, bool __result, CraftingSkin.AmountGuard __state)
         {
             var skin = CraftingSkin.Instance;
             if (!skin || !craft || !elementRoot || req == null || !req.m_resItem) return;
             try
             {
-                skin.Requirement(elementRoot, req, quality, craftMultiplier, __result);
+                skin.Requirement(elementRoot, req, quality, craftMultiplier, __result, __state);
                 if (__result) skin.RequirementTip(elementRoot, req);
             }
             catch (System.Exception e) { Fault(e); }
