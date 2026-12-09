@@ -53,6 +53,18 @@ namespace Morgott.UI.ItemBrowser
                 if (Entries.TryGetValue(id, out var e) && e.Type == EntryType.Item && e.Hidden == null && ObtainedFrom(id).Count == 0) e.Hidden = UnlistedReason;
         }
 
+        /// <summary>Hides prefabs marked <see cref="ItemFact.Unlisted"/> by mod providers (shown only with devcommands, like vanilla unlisted prefabs).</summary>
+        public void ApplyUnlisted(IList<ItemFact> facts)
+        {
+            if (facts == null) return;
+            for (var i = 0; i < facts.Count; i++)
+            {
+                var f = facts[i];
+                if (f != null && f.Unlisted && !string.IsNullOrEmpty(f.Prefab) && Entries.TryGetValue(f.Prefab, out var e) && e.Hidden == null)
+                    e.Hidden = UnlistedReason;
+            }
+        }
+
         // First writer wins: the vanilla scan adds its entries before any relation names a pseudo source.
         public Entry Add(Entry e)
         {

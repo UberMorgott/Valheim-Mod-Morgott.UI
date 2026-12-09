@@ -298,7 +298,7 @@ namespace Morgott.UI.ItemBrowser
                 if (!s.Summons.Contains(o)) s.Summons.Add(o);
             }
             if (go.TryGetComponent<DungeonGenerator>(out var g)) s.Themes |= (int)g.m_themes;
-            if (go.GetComponent<Pickable>() || go.GetComponent<Container>() || go.GetComponent<MineRock>() || go.GetComponent<MineRock5>() || go.GetComponent<TreeBase>() ||
+            if ((go.GetComponent<Pickable>() && VanillaScan.ActivePickable(go)) || go.GetComponent<Container>() || go.GetComponent<MineRock>() || go.GetComponent<MineRock5>() || go.GetComponent<TreeBase>() ||
                 go.GetComponent<ResourceRoot>() || go.GetComponent<TreeLog>() || go.GetComponent<Destructible>() || go.GetComponent<DropOnDestroyed>() || go.GetComponent<ItemDrop>() || go.GetComponent<Trader>() || sa)
                 s.AddObject(Utils.GetPrefabName(go));
         }

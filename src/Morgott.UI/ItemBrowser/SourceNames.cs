@@ -42,6 +42,10 @@ namespace Morgott.UI.ItemBrowser
         public static bool TemplatePrefab(string id) =>
             id != null && (id.StartsWith("JVLmock_", StringComparison.Ordinal) || (id.Length > 0 && id[0] == '_'));
 
+        /// <summary>Whether a <c>Pickable</c> can yield items: decorative vines (<c>VineGreen</c>) carry a dead copied
+        /// <c>Pickable</c> blocked by <c>Vine.m_maxBerriesWithinBlocker &lt;= 0</c>, while <c>VineAsh</c> has &gt; 0.</summary>
+        public static bool ActivePickable(bool hasVine, int maxBerriesWithinBlocker) => !hasVine || maxBerriesWithinBlocker > 0;
+
         /// <summary>The token has a translation: Localization answers "[key]" for a key it lacks (Localization.Translate).
         /// Plain text and an absent Localization (localize returns its input) count as translated.</summary>
         public static bool Translated(string token, Func<string, string> localize) =>

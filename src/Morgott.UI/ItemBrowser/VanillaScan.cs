@@ -158,6 +158,7 @@ namespace Morgott.UI.ItemBrowser
                         break;
                     case Container ct: SetName(id, ref named, ct.m_name); Table(RelationKind.Container, id, ct.m_defaultItems, 0, true); break; // placed chest loot is incidental (stage rule)
                     case Pickable pk:
+                        if (!ActivePickable(go)) break;
                         if (pk.m_itemPrefab)
                         {
                             SetName(id, ref named, string.IsNullOrEmpty(pk.m_overrideName) && pk.m_itemPrefab.TryGetComponent<ItemDrop>(out var pd) ? pd.m_itemData.m_shared.m_name : pk.m_overrideName);
@@ -395,6 +396,9 @@ namespace Morgott.UI.ItemBrowser
         // Stations tab: crafting stations and the converters (design 2: a station page lists what it crafts / converts).
         private static bool IsStation(GameObject go) =>
             go.GetComponent<CraftingStation>() || go.GetComponent<Smelter>() || go.GetComponent<Fermenter>() || go.GetComponent<CookingStation>() || go.GetComponent<Incinerator>();
+
+        internal static bool ActivePickable(GameObject go) =>
+            !go.TryGetComponent<Vine>(out var vine) || SourceNames.ActivePickable(true, vine.m_maxBerriesWithinBlocker);
 
         private static void Spawned(RelationKind kind, string source, int tier, params GameObject[] spawns)
         {

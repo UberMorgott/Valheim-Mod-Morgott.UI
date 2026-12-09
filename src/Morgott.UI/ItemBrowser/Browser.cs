@@ -19,6 +19,7 @@ namespace Morgott.UI.ItemBrowser
         public static ConfigEntry<KeyboardShortcut> Hotkey, RecipeKey, UsedInKey;
 
         public static BrowserIndex Index { get; private set; }
+        internal static List<ItemFact> Facts { get; private set; }
         public static int Generation { get; private set; }
         public static double BuildMs { get; private set; }
         public static IReadOnlyDictionary<string, string> ProviderErrors => ItemSources.Errors;
@@ -82,7 +83,10 @@ namespace Morgott.UI.ItemBrowser
             VanillaScan.Run(ix, new ModLookup(mods).Get);
             foreach (var r in ItemSources.Collect()) ix.Add(r);
             ix.HideNpcOnlyGear();
+            var facts = ItemFacts.Collect();
+            ix.ApplyUnlisted(facts);
             _mods = mods;
+            Facts = facts;
             Index = ix; // whole swap: no half-built snapshot visible
             _fingerprint = fp;
             Generation++;

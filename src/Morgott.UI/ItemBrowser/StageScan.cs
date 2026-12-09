@@ -44,12 +44,12 @@ namespace Morgott.UI.ItemBrowser
             _gen = generation;
             _host = host;
             Done = false;
-            host.StartCoroutine(Run(Browser.Index, FoundInScan.Data.World, generation));
+            host.StartCoroutine(Run(Browser.Index, FoundInScan.Data.World, Browser.Facts, generation));
         }
 
         private static bool Over => Slice.Elapsed.TotalMilliseconds > BudgetMs;
 
-        private static IEnumerator Run(BrowserIndex ix, StageWorld w, int generation)
+        private static IEnumerator Run(BrowserIndex ix, StageWorld w, List<ItemFact> facts, int generation)
         {
             var wall = Stopwatch.StartNew();
             Slice.Restart();
@@ -69,7 +69,7 @@ namespace Morgott.UI.ItemBrowser
             if (generation != _gen) yield break;
 
             if (!w.Complete) Plugin.Log.LogWarning($"[Morgott.UI] item browser stages: no placed objects for {string.Join(", ", w.Stale.Keys)}: stages above their lowest biome stay unknown; regenerate FoundInTable.txt");
-            var facts = ItemFacts.Collect();
+            facts ??= ItemFacts.Collect();
             var byPrefab = new Dictionary<string, ItemFact>(StringComparer.Ordinal);
             foreach (var f in facts) byPrefab[f.Prefab] = f;
             var solver = new StageSolver();

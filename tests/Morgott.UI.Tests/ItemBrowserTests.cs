@@ -710,5 +710,43 @@ namespace Morgott.UI.Tests
             Assert.Equal("$cr_cond_treasure", ix.Entries["CR:treasure:epicloot:Rare"].Name);
             Assert.Equal("Coins", ix.Entries["CR:treasure:epicloot:Rare"].Icon);
         }
+
+        [Fact]
+        public void ItemFact_unlisted_hides_entry_until_devcommands_and_drops_from_facets()
+        {
+            var ix = Sample();
+            ix.Add(new Entry { Id = "DisabledGem", Name = "Disabled Gem", Type = EntryType.Item, Mod = "morgott.disabled" });
+            ix.Add(new Entry { Id = "ActiveGem", Name = "Active Gem", Type = EntryType.Item, Mod = "morgott.active" });
+            ix.ApplyUnlisted(new[]
+            {
+                new ItemFact { Prefab = "DisabledGem", Unlisted = true },
+                new ItemFact { Prefab = "ActiveGem", Unlisted = false },
+                new ItemFact { Prefab = "Hidden", Unlisted = true }, // existing stricter reason ("no icon") kept
+                new ItemFact { Prefab = "MissingPrefab", Unlisted = true },
+                null,
+            });
+            ix.ApplyUnlisted(null);
+            Assert.Equal(BrowserIndex.UnlistedReason, ix.Entries["DisabledGem"].Hidden);
+            Assert.Null(ix.Entries["ActiveGem"].Hidden);
+            Assert.Equal("no icon", ix.Entries["Hidden"].Hidden);
+            Assert.Equal(new[] { "ActiveGem" }, ix.Search("gem", EntryType.Item, null, Loc, m => m).Select(e => e.Id));
+            Assert.Equal(new[] { "ActiveGem", "DisabledGem" }, ix.Search("gem", EntryType.Item, null, Loc, m => m, unlisted: true).Select(e => e.Id));
+
+            var facets = new FacetTable();
+            facets.AddIndexFacets(ix, ix.Entries["ActiveGem"], m => m);
+            facets.AddIndexFacets(ix, ix.Entries["DisabledGem"], m => m);
+            var pop = new List<PopItem>();
+            facets.FillPopup(new FacetChip("$ib_f_mod", "mod"), ix.Search("gem", EntryType.Item, null, Loc, m => m), true, s => s, pop);
+            Assert.Equal(new[] { "morgott.active" }, pop.Select(p => p.Key));
+        }
+
+        [Theory]
+        [InlineData(false, 0, true)]  // plain Pickable (no Vine component)
+        [InlineData(true, 0, false)]  // VineGreen (decorative ivy, dead copied Pickable)
+        [InlineData(true, -1, false)] // defensive: negative berry cap also decorative
+        [InlineData(true, 1, true)]   // VineAsh (real Vineberry pickable)
+        [InlineData(true, 2, true)]
+        public void Decorative_vine_pickable_is_skipped(bool hasVine, int maxBerries, bool active) =>
+            Assert.Equal(active, SourceNames.ActivePickable(hasVine, maxBerries));
     }
 }
