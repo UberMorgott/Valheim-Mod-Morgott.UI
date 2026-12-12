@@ -148,7 +148,7 @@ Shader "Morgott/Shell"
     }
 
     // Surface pattern: premultiplied rgb (glow added on top) + alpha (tint over the body).
-    float4 Surface(float id, float3 p, float fres, float t)
+    float4 Surface(float id, float3 p, float fres, float t, float3 relW)
     {
         float3 c = _SurfaceColor.rgb;
         if (id < 0.5) return 0;
@@ -203,12 +203,28 @@ Shader "Morgott/Shell"
             float a = 0.12 + 0.25 * blob;
             return float4(c * a + c * blob * 0.35 * _SurfaceGlow, a);
         }
-        // lightning: restrained crackle, re-rolled ~10x a second
-        float tick = floor(t * 10.0);
-        float n = Noise(p * 9.0 + tick * 3.17);
-        float arc = 1.0 - smoothstep(0.0, 0.035, abs(n - 0.5));
-        float on = step(0.55, Hash(float3(tick, 1.7, 2.9)));
-        return float4(c * (arc * on * 1.4 + fres * 0.3) * _SurfaceGlow, 0.0);
+        if (id < 8.5) // lightning: restrained crackle, re-rolled ~10x a second
+        {
+            float tick = floor(t * 10.0);
+            float n = Noise(p * 9.0 + tick * 3.17);
+            float arc = 1.0 - smoothstep(0.0, 0.035, abs(n - 0.5));
+            float on = step(0.55, Hash(float3(tick, 1.7, 2.9)));
+            return float4(c * (arc * on * 1.4 + fres * 0.3) * _SurfaceGlow, 0.0);
+        }
+        // hex / weakened (9): dark-violet drag + bright purple-magenta wisps pulling downward in world-aligned object-relative space (relW)
+        float warp = (Noise(float3(relW.x * 2.4, relW.y * 0.8 + t * 0.9, relW.z * 2.4)) - 0.5) * 0.9;
+        float heavy = Fbm(float3(relW.x * 3.2 + warp * 0.6, relW.y * 1.05 + t * 1.25, relW.z * 3.2 - warp * 0.6));
+        float drag = smoothstep(0.36, 0.78, heavy);
+        float streakN = Fbm(float3(relW.x * 4.8 - warp, relW.y * 0.75 + t * 2.35, relW.z * 4.8 + warp));
+        float wisp = smoothstep(0.54, 0.82, streakN);
+        float core = smoothstep(0.68, 0.90, streakN);
+        float low = 1.0 - smoothstep(-0.2, 1.8, relW.y);
+        float edge = 0.45 + 0.85 * fres;
+        float a = saturate(0.16 + 0.24 * drag + 0.18 * low * drag + 0.20 * fres);
+        float3 dark = float3(0.09, 0.02, 0.16);
+        float3 wispCol = lerp(c, float3(0.95, 0.52, 1.0), core);
+        float g = (wisp * (0.95 + 0.45 * low) + drag * 0.22) * edge * _SurfaceGlow;
+        return float4(dark * a + wispCol * g, a);
     }
 
     // ---- passes -----------------------------------------------------------------------------------------------------
@@ -263,7 +279,8 @@ Shader "Morgott/Shell"
     float4 fragBody(v2f i) : SV_Target
     {
         float fres = pow(1.0 - saturate(dot(normalize(i.wn), normalize(i.view))), _RimPower);
-        float4 s = Surface(_Surface, i.op, fres, _Time.y);
+        float3 relW = (_WorldSpaceCameraPos - i.view) - float3(unity_ObjectToWorld._m03, unity_ObjectToWorld._m13, unity_ObjectToWorld._m23);
+        float4 s = Surface(_Surface, i.op, fres, _Time.y, relW);
         float3 rim = _LineColor.rgb * (_RimGlow * fres * Pulse());
         float fade = i.misc.x * i.misc.z * _Flash;
         // _RimAlpha: the rim also covers what is behind (alpha-over), so it keeps its hue on bright ground.

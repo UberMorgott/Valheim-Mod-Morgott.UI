@@ -49,6 +49,7 @@ namespace Morgott.UI.Api
                 GemLook.FreezeShell => ShellLook(new Color(0.65f, 0.9f, 1f), 6f, new Color(0.75f, 0.95f, 1f), 0.6f),
                 GemLook.RootShell => ShellLook(new Color(0.35f, 0.6f, 0.2f), 2f, new Color(0.3f, 0.5f, 0.15f), 0.25f),
                 GemLook.StolenInfusion => ShellLook(new Color(1f, 0.7f, 0.3f), 5f, new Color(1f, 0.55f, 0.2f), 0.5f),
+                GemLook.WeakenedShell => WeakenedShellLook(),
                 GemLook.ChainArc => Tinted(Overlay(), new Color(0.55f, 0.7f, 1f, 0.9f), zTest: 4f),
                 GemLook.LightningBurst => Tinted(AdditiveParticle(), new Color(0.6f, 0.75f, 1f, 0.8f)),
                 GemLook.PoisonBurst => Tinted(AdditiveParticle(), new Color(0.45f, 0.75f, 0.15f, 0.7f)),
@@ -74,6 +75,20 @@ namespace Morgott.UI.Api
             m.SetFloat("_Surface", surface);
             m.SetColor("_SurfaceColor", surfaceColor);
             m.SetFloat("_Flash", 1f);
+            return m;
+        }
+
+        private Material WeakenedShellLook()
+        {
+            var m = ShellLook(new Color(0.68f, 0.22f, 1f), 9f, new Color(0.62f, 0.16f, 0.96f), 0.5f);
+            if (!m) return null;
+            m.SetFloat("_Line", 0.012f);
+            m.SetFloat("_LineGlow", 0.9f);
+            m.SetFloat("_RimPower", 2.6f);
+            m.SetFloat("_RimAlpha", 0.32f);
+            m.SetFloat("_SurfaceGlow", 1.35f);
+            m.SetFloat("_Pulse", 0.18f);
+            m.SetFloat("_PulseSpeed", 2.6f);
             return m;
         }
 
