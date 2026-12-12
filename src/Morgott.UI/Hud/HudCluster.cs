@@ -154,15 +154,32 @@ namespace Morgott.UI.PlayerHud
             _barInputs[2] = _eitr.Root.gameObject.AddComponent<StripInput>();
             _barInputs[2].Pool = ResourcePools.Eitr;
             _plaque = HudArt.Rect("ConversionPlaque", _root);
-            var seal = _art.Image("Seal", _plaque, "sprite.hud.plaque.seal", "color.frame", Image.Type.Sliced);
-            seal.rectTransform.anchorMin = Vector2.zero;
-            seal.rectTransform.anchorMax = Vector2.one;
-            seal.rectTransform.offsetMin = seal.rectTransform.offsetMax = Vector2.zero;
-            _plaqueText = _art.Text("Label", _plaque, "font.body", "color.text.accent", ThemeTokens.GetFloat("size.hud.font.number", 16f), TMPro.TextAlignmentOptions.Center);
+            // Match the strip7 pill channel (dark rounded trough + strip7 rim) instead of the legacy 163px plaque_seal
+            // whose baked left diamond squished into a flat oval inside the 27px resource row.
+            var plaqueBg = _art.Image("Trough", _plaque, "sprite.hud.strip4.fill", "color.hud.strip.trough", Image.Type.Sliced);
+            plaqueBg.rectTransform.anchorMin = Vector2.zero;
+            plaqueBg.rectTransform.anchorMax = Vector2.one;
+            plaqueBg.rectTransform.offsetMin = plaqueBg.rectTransform.offsetMax = Vector2.zero;
+            plaqueBg.raycastTarget = false;
+            if (ThemeTokens.GetSprite("sprite.hud.strip7.rim"))
+            {
+                float prx = ThemeTokens.GetFloat("size.hud.strip7.rim.x", 4.3f), pry = ThemeTokens.GetFloat("size.hud.strip7.rim.y", 4.3f);
+                var plaqueRim = _art.Image("Rim", _plaque, "sprite.hud.strip7.rim", "color.hud.strip7.frame", Image.Type.Sliced);
+                _art.Track(plaqueRim, ThemeTokens.GetFloat("share.hud.strip4.art", 1f));
+                plaqueRim.raycastTarget = false;
+                var prt = plaqueRim.rectTransform;
+                prt.anchorMin = Vector2.zero;
+                prt.anchorMax = Vector2.one;
+                prt.pivot = new Vector2(0.5f, 0.5f);
+                prt.offsetMin = new Vector2(-prx, -pry);
+                prt.offsetMax = new Vector2(prx, pry);
+            }
+            _plaqueText = _art.Text("Label", _plaque, "font.body", "color.text.accent", ThemeTokens.GetFloat("size.hud.font.minor", 16f), TMPro.TextAlignmentOptions.Center);
+            WorldHud.TextLook.ApplyHudNumber(_plaqueText);
             _plaqueText.rectTransform.anchorMin = Vector2.zero;
             _plaqueText.rectTransform.anchorMax = Vector2.one;
-            _plaqueText.rectTransform.offsetMin = new Vector2(20f, 0f);
-            _plaqueText.rectTransform.offsetMax = Vector2.zero;
+            _plaqueText.rectTransform.offsetMin = _plaqueText.rectTransform.offsetMax = Vector2.zero;
+            _plaqueText.raycastTarget = false;
             _plaque.gameObject.SetActive(false);
             _hudStrip.BuildFront();
             _gauges = new CenterGauges(_art, _hud.m_rootObject.transform);
@@ -468,13 +485,15 @@ namespace Morgott.UI.PlayerHud
             _health.Tick(dt);
             // Segmented bar (user 2026-11-16): main pool | Morgott.Power energy shield (blue) | vanilla SE_Shield (its own pink, user 2026-11-23).
             var ext = VanillaShield(p, out var extMax);
+            if (_barInputs[0]) _barInputs[0].Pool = esMain ? ResourcePools.EnergyShield : ResourcePools.Health;
             if (esMain)
             {
                 // Chaos Inoculation: the main pool is the energy shield (its reserve hatch, inert look and recharge stay on
-                // it), the external segment follows; the centre still reads the HP ("HP 1/1"), the shield "cur/max" sits
-                // right with its glyph (variant C, user 2026-10-26: "119/119" read as HP).
+                // it), the external segment follows; the centre still reads the HP ("HP 1/1"), the shield "cur/avail" sits
+                // right with its glyph (using usable Available so a reserved full shield reads e.g. 552/552 while the
+                // hatched right segment shows the reserved 552..704 portion).
                 _health.SetShield(0f, 0f, ext, extMax);
-                _health.HealthText(hp, hpC, true, Mathf.Max(0f, es.Current), es.Max);
+                _health.HealthText(hp, hpC, true, Mathf.Max(0f, es.Current), es.Available);
                 _health.Render(es.Current, es.Max, es.Available, _stripes, 0, _stripeKinds, "color.hud.es", overlaySprite, overlayColor, es.Inert, dt, es.Available < es.Max - 0.5f);
                 _health.Aux(0);
             }
@@ -483,7 +502,7 @@ namespace Morgott.UI.PlayerHud
                 _health.SetShield(esOn ? es.Current : 0f, esOn ? es.Max : 0f, ext, extMax);
                 var count = HudMath.Stripes(_pending, hp, hpB, _health.MainLength(hpB), ThemeTokens.GetFloat("size.hud.stripe.min", 4f), BarView.MaxStripes, _stripes);
                 for (var i = 0; i < count; i++) _stripeKinds[i] = _stripes[i].Key < 0 ? (int)DotKind.Other : _stripes[i].Key;
-                _health.HealthText(hp, hpB, false, 0f, 0f);
+                _health.HealthText(hp, hpC, false, 0f, 0f);
                 _health.Render(hp, hpB, hpC, _stripes, count, _stripeKinds, null, overlaySprite, overlayColor, false, dt, false);
             }
 
@@ -587,7 +606,7 @@ namespace Morgott.UI.PlayerHud
                 var view = _row[k];
                 var plaque = k == 1 && _plaque.gameObject.activeSelf;
                 view.SetVisible(on && !plaque);
-                if (plaque)
+                if (plaque && on)
                 {
                     _plaque.anchoredPosition = new Vector2(_barsInnerX + _rowX[k], y);
                     _plaque.sizeDelta = new Vector2(w, _stamina.Height);

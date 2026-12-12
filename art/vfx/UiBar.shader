@@ -24,6 +24,8 @@ Shader "Morgott/UI Bar"
         _Gloss ("Segment: top highlight band", Float) = 1
         _Fill ("Fill share", Range(0,1)) = 1
         _Lag ("Lag share", Range(0,1)) = 1
+        _Avail ("Available share (1 = no reserve)", Range(0,1)) = 1
+        _AvailEnd ("Main segment end share (1 = full bar)", Range(0,1)) = 1
         _Shield ("Shield share", Range(0,1)) = 0
         _Aspect ("Rect width / height", Float) = 20
         _FillColor ("Fill body", Color) = (0.86, 0.11, 0.13, 1)
@@ -113,7 +115,7 @@ Shader "Morgott/UI Bar"
             sampler2D _MainTex;
             fixed4 _Color;
             float4 _ClipRect;
-            float _Mode, _Fill, _Lag, _Shield, _Aspect, _HiPos, _HiWidth, _HiAmount, _Bottom, _Depth, _Rim, _GlowWidth;
+            float _Mode, _Fill, _Lag, _Avail, _AvailEnd, _Shield, _Aspect, _HiPos, _HiWidth, _HiAmount, _Bottom, _Depth, _Rim, _GlowWidth;
             float _HexCells, _HexMinPx, _HexLine, _Round, _Gloss;
             fixed4 _FillColor, _LagColor, _MissingColor, _SheenColor, _GlowColor, _ClotColor;
             float _RuneSkinFxClock;   // global shader clock, written once per frame by BarFxConfig.TickClock
@@ -126,6 +128,8 @@ Shader "Morgott/UI Bar"
             // The plain fill (effects off, adrenaline) and the shield glow keep their tuned behaviour.
             bool GammaMath() { return _RuneSkinLinear > 0.5 && _FxOn * _FxIntensity > 0.0 && _Pool > -0.5 && _Mode < 0.5; }
             float3 G(float3 c) { return GammaMath() ? LinearToGammaSpace(c) : c; }
+            // Gamma-authored shader constants: keep in gamma when GammaMath() will linearise at the end, else convert to linear.
+            float3 C(float3 gammaCol) { return (_RuneSkinLinear > 0.5 && !GammaMath()) ? GammaToLinearSpace(gammaCol) : gammaCol; }
 
             v2f vert(appdata_t v)
             {
@@ -434,6 +438,18 @@ Shader "Morgott/UI Bar"
                 // missing part: a dark hollow (Codex review: shadow under the top lip, faint bottom reflex), no cylinder
                 float3 miss = G(_MissingColor.rgb) * (1.0 - 0.45 * smoothstep(0.6, 1.0, v)) * (1.0 + 0.18 * (1.0 - smoothstep(0.0, 0.25, v)));
                 float3 c = body * inFill + lag * inLag + miss * (1.0 - inFill - inLag);
+                // reserved segment [_Avail .. _AvailEnd]: diagonal carved hatch + crisp divider, clipped inside the pill capsule
+                float hasRes = step(_Avail, _AvailEnd - 0.002);
+                float inRes = hasRes * smoothstep(_Avail - px, _Avail + px, x) * (1.0 - smoothstep(_AvailEnd - px, _AvailEnd + px, x));
+                [branch] if (inRes > 0.001)
+                {
+                    float band = frac((P.x - v) * 2.1);
+                    float stripe = smoothstep(0.30, 0.46, band) * (1.0 - smoothstep(0.56, 0.72, band));
+                    float3 resCol = lerp(miss * 0.72, C(float3(0.24, 0.30, 0.36)), 0.32 + 0.52 * stripe);
+                    c = lerp(c, resCol, inRes * (1.0 - inFill * 0.7));
+                }
+                float resEdge = hasRes * exp(-abs(x - _Avail) / (1.5 * px));
+                c = lerp(c, C(float3(0.72, 0.92, 0.98)), resEdge * 0.85);
                 [branch] if (I > 0.0 && live > 0.0)
                 {
                     float outside = 1.0 - inFill;

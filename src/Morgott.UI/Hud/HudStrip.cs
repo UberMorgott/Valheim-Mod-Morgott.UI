@@ -520,12 +520,16 @@ namespace Morgott.UI.PlayerHud
         // while nothing is reserved or the provider's state is stale (its Available off the game's current max).
         private static void ReserveTooltip(Player p, string pool, ref string topic, ref string text)
         {
-            if (!Providers.TryResource(pool, p, false, out var s) || !HudMath.ReserveShown(s.ReservedAuras, s.ReservedSummons)) return;
-            var gameMax = pool == ResourcePools.Health ? p.GetMaxHealth() : pool == ResourcePools.Stamina ? p.GetMaxStamina() : p.GetMaxEitr();
-            if (Mathf.Abs(s.Available - gameMax) > 0.5f + 0.01f * gameMax) return;
+            var isEs = pool == ResourcePools.EnergyShield;
+            if (!Providers.TryResource(pool, p, isEs, out var s) || !HudMath.ReserveShown(s.ReservedAuras, s.ReservedSummons)) return;
+            if (!isEs)
+            {
+                var gameMax = pool == ResourcePools.Health ? p.GetMaxHealth() : pool == ResourcePools.Stamina ? p.GetMaxStamina() : p.GetMaxEitr();
+                if (Mathf.Abs(s.Available - gameMax) > 0.5f + 0.01f * gameMax) return;
+            }
             var loc = Localization.instance;
             string L(string key) => loc != null ? loc.Localize(key) : key;
-            topic = L(pool == ResourcePools.Health ? "$ui_stats_health" : pool == ResourcePools.Stamina ? "$ui_stats_stamina" : "$ui_stats_eitr");
+            topic = L(isEs ? "$ui_stats_es" : pool == ResourcePools.Health ? "$ui_stats_health" : pool == ResourcePools.Stamina ? "$ui_stats_stamina" : "$ui_stats_eitr");
             text = HudMath.ReserveText(s.Available, s.Max, s.ReservedAuras, s.ReservedSummons,
                 L("$ui_reserve_available"), L("$ui_reserve_auras"), L("$ui_reserve_summons"));
         }

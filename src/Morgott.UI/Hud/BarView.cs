@@ -462,11 +462,12 @@ namespace Morgott.UI.PlayerHud
                 var lagW = ml * _lagValue / max;
                 Place(_lag, 0f, HudMath.ClippedEnd(lagW, l, _overLag), _lagValue > shown + 0.01f);
                 HudMath.Reserved(avail, max, ml, out var rs, out var rw);
-                var reserve = rw >= 0.5f && !Plain;
+                var reserve = rw >= 0.5f && !_fx;
                 Place(_reserved, rs, rw, reserve);
                 Place(_reservedEdge, rs - 1f, 2f, reserve);
+                var hasRightLabel = _main && _hpText && _lblTagged;
                 var lockSize = ThemeTokens.GetFloat("size.hud.glyph.lock", 18f);
-                var lockOn = reserve && rw >= ThemeTokens.GetFloat("size.hud.lock.min", 18f) && _lock.sprite;
+                var lockOn = (reserve || (_fx && rw >= 0.5f)) && !hasRightLabel && rw >= ThemeTokens.GetFloat("size.hud.lock.min", 18f) && _lock.sprite;
                 if (lockOn)
                 {
                     var lr = _lock.rectTransform;
@@ -476,7 +477,7 @@ namespace Morgott.UI.PlayerHud
                 if (_lock.gameObject.activeSelf != lockOn) _lock.gameObject.SetActive(lockOn);
                 // Value centred in the window on every bar (user call 2026-10-22: HP centred in the fill, the others
                 // right-aligned read inconsistent); with a locked segment, centred in the unlocked part.
-                var nw = HudMath.ValueSpan(l, rs, reserve);
+                var nw = HudMath.ValueSpan(l, rs, rw >= 0.5f);
                 var nr = _number.rectTransform;
                 if (Mathf.Abs(nr.sizeDelta.x - nw) > 0.5f) nr.sizeDelta = new Vector2(nw, _h);
             }
@@ -520,7 +521,7 @@ namespace Morgott.UI.PlayerHud
                     PlaceOverlay();
                 }
             }
-            if (_fx) FxRender(cur, shown, max, fillToken, inert);
+            if (_fx) FxRender(cur, shown, max, avail, fillToken, inert);
             if (_gearSeg)
             {
                 // shield segments right of the main pool, over the dark track; a divider on each segment's left end
@@ -674,10 +675,11 @@ namespace Morgott.UI.PlayerHud
         // instance per bar; properties written only when they change.
         private Image _fx;
         private Material _fxMat;
-        private float _fxFill = -1f, _fxLag = -1f, _fxAspect = -1f;
+        private float _fxFill = -1f, _fxLag = -1f, _fxAvail = -1f, _fxAvailEnd = -1f, _fxAspect = -1f;
         private string _fxColor;
         private string _fxColorToken;
         private static readonly int PFill = Shader.PropertyToID("_Fill"), PLag = Shader.PropertyToID("_Lag"),
+            PAvail = Shader.PropertyToID("_Avail"), PAvailEnd = Shader.PropertyToID("_AvailEnd"),
             PAspect = Shader.PropertyToID("_Aspect"), PFillColor = Shader.PropertyToID("_FillColor"),
             PMode = Shader.PropertyToID("_Mode"), PPool = Shader.PropertyToID("_Pool"), PFxOn = Shader.PropertyToID("_FxOn"),
             PFxIntensity = Shader.PropertyToID("_FxIntensity"), PFxSpeed = Shader.PropertyToID("_FxSpeed"), PHitAt = Shader.PropertyToID("_HitAt"),
@@ -742,7 +744,7 @@ namespace Morgott.UI.PlayerHud
             if (!Mathf.Approximately(aspect, _fxAspect)) { _fxAspect = aspect; FxSet(PAspect, aspect); }
         }
 
-        private void FxRender(float cur, float shown, float max, string fillToken, bool inert)
+        private void FxRender(float cur, float shown, float max, float avail, string fillToken, bool inert)
         {
             var color = inert ? "color.hud.inert" : fillToken == _fillColor ? _fxColorToken : fillToken;
             if (color != _fxColor)
@@ -756,6 +758,9 @@ namespace Morgott.UI.PlayerHud
             if (Mathf.Abs(f - _fxFill) > 0.00001f) { _fxFill = f; FxSet(PFill, f); }
             var lag = Mathf.Clamp01(Mathf.Max(_lagValue, shown) / max * k);
             if (Mathf.Abs(lag - _fxLag) > 0.0001f) { _fxLag = lag; FxSet(PLag, lag); }
+            var av = avail < max - 0.5f ? Mathf.Clamp01(avail / max * k) : k;
+            if (Mathf.Abs(av - _fxAvail) > 0.0001f) { _fxAvail = av; FxSet(PAvail, av); }
+            if (Mathf.Abs(k - _fxAvailEnd) > 0.0001f) { _fxAvailEnd = k; FxSet(PAvailEnd, k); }
             // the living look only for the bar's own pool (an energy shield shown in the HP window stays plain)
             FxEvents(fillToken == _fillColor && !inert ? _fxPool : BarFxPool.Plain, cur, max);
         }
