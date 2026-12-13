@@ -529,7 +529,7 @@ namespace Morgott.UI.PlayerHud
             }
             var loc = Localization.instance;
             string L(string key) => loc != null ? loc.Localize(key) : key;
-            topic = L(isEs ? "$ui_stats_es" : pool == ResourcePools.Health ? "$ui_stats_health" : pool == ResourcePools.Stamina ? "$ui_stats_stamina" : "$ui_stats_eitr");
+            topic = L(HudMath.ReserveTopicKey(pool));
             text = HudMath.ReserveText(s.Available, s.Max, s.ReservedAuras, s.ReservedSummons,
                 L("$ui_reserve_available"), L("$ui_reserve_auras"), L("$ui_reserve_summons"));
         }

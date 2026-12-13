@@ -38,6 +38,20 @@ namespace Morgott.UI.Tests
         }
 
         [Fact]
+        public void WeakenedShellSurface9AndTemplateConfigured()
+        {
+            var s = Shader();
+            Assert.Contains("// hex / weakened (9):", s);
+            Assert.Contains("float3 relW", s);
+            Assert.Contains("return float4(dark * a + wispCol * g, a);", s);
+
+            var vfx = File.ReadAllText(Path.Combine(RepoRoot().FullName, "src", "Morgott.UI", "Api", "VfxProvider.cs"));
+            Assert.Contains("GemLook.WeakenedShell => WeakenedShellLook(),", vfx);
+            Assert.Contains("ShellLook(new Color(0.68f, 0.22f, 1f), 9f, new Color(0.62f, 0.16f, 0.96f), 0.5f)", vfx);
+            Assert.Contains("m.SetFloat(\"_RimAlpha\", 0.32f);", vfx);
+        }
+
+        [Fact]
         public void WorldSeasonAndCreatureSnowCapPreventFlickerAndZFighting()
         {
             var ws = File.ReadAllText(Path.Combine(RepoRoot().FullName, "art", "vfx", "WorldSeason.shader"));

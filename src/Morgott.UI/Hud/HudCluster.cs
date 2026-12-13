@@ -39,6 +39,7 @@ namespace Morgott.UI.PlayerHud
         private RectTransform _plaque;
         private TMPro.TMP_Text _plaqueText;
         private string _plaqueShown;
+        private bool _plaqueOn;
         private StatusStrip _strip, _buffs;
         private HudStrip _hudStrip;
         private CenterGauges _gauges;
@@ -101,6 +102,7 @@ namespace Morgott.UI.PlayerHud
             _themeRevision = ThemeTokens.Revision;
             _childrenOn = true;
             _plaqueShown = null;
+            _plaqueOn = false;
             _stripKey = int.MinValue;
             _rowInit = false;
             // Draw order: strip panels + captions -> status rows -> bars -> strip cells.
@@ -145,8 +147,8 @@ namespace Morgott.UI.PlayerHud
             _row[0] = _stamina;
             _row[1] = _eitr;
             _row[2] = _adrenaline;
-            // Reserve tooltip on hover while the inventory is open (Codex call 2026-10-28, TASKS M1): the bars stay Plain (no
-            // hatch, approved mockups); StripHits gives each bar root a hit area forwarding to this input.
+            // Reserve tooltip on hover while the inventory is open (Codex call 2026-10-28, TASKS M1): StripHits gives each
+            // bar root a hit area forwarding to this input.
             _barInputs[0] = _health.Root.gameObject.AddComponent<StripInput>();
             _barInputs[0].Pool = ResourcePools.Health;
             _barInputs[1] = _stamina.Root.gameObject.AddComponent<StripInput>();
@@ -470,7 +472,7 @@ namespace Morgott.UI.PlayerHud
 
             var hp = p.GetHealth();
             var hpC = p.GetMaxHealth();
-            var hpB = Extension(ResourcePools.Health, p, hpC, out _);
+            var hpB = Extension(ResourcePools.Health, p, hpC, out var hpRes);
             // Status visuals on the bars (frost ice / wet drips frame overlays, poison / fire / bleed / spirit DoT hatch
             // stripes) are off by default (user 2026-10-24: they look bad for now; the effects still show as status
             // icons); theme mode.hud.bar.status.fx 1 brings them back. (Ported from the unmerged rs-panelfix 63e1a8c.)
@@ -485,7 +487,8 @@ namespace Morgott.UI.PlayerHud
             _health.Tick(dt);
             // Segmented bar (user 2026-11-16): main pool | Morgott.Power energy shield (blue) | vanilla SE_Shield (its own pink, user 2026-11-23).
             var ext = VanillaShield(p, out var extMax);
-            if (_barInputs[0]) _barInputs[0].Pool = esMain ? ResourcePools.EnergyShield : ResourcePools.Health;
+            var esRes = esOn && HudMath.ReserveShown(es.ReservedAuras, es.ReservedSummons);
+            if (_barInputs[0]) _barInputs[0].Pool = HudMath.MainBarTooltipPool(esMain, esRes, hpRes);
             if (esMain)
             {
                 // Chaos Inoculation: the main pool is the energy shield (its reserve hatch, inert look and recharge stay on
@@ -499,7 +502,7 @@ namespace Morgott.UI.PlayerHud
             }
             else
             {
-                _health.SetShield(esOn ? es.Current : 0f, esOn ? es.Max : 0f, ext, extMax);
+                _health.SetShield(esOn ? es.Current : 0f, esOn ? es.Available : 0f, ext, extMax);
                 var count = HudMath.Stripes(_pending, hp, hpB, _health.MainLength(hpB), ThemeTokens.GetFloat("size.hud.stripe.min", 4f), BarView.MaxStripes, _stripes);
                 for (var i = 0; i < count; i++) _stripeKinds[i] = _stripes[i].Key < 0 ? (int)DotKind.Other : _stripes[i].Key;
                 _health.HealthText(hp, hpC, false, 0f, 0f);
@@ -542,7 +545,7 @@ namespace Morgott.UI.PlayerHud
                 _adrenaline.Tick(dt);
                 _adrenaline.Render(ad, Mathf.Max(adMax, 1f), Mathf.Max(adMax, 1f), _stripes, 0, _stripeKinds, null, null, null, false, dt, false);
             }
-            RowAnimate(dt); Plaque(converted ? eiState.ConversionTarget : null);
+            Plaque(converted ? eiState.ConversionTarget : null); RowAnimate(dt);
             // refused-action pulses (vanilla's empty-bar flashes, DenyFeedback)
             var now = DenyFeedback.Now;
             _health.Flash(DenyFeedback.Health.Intensity(now));
@@ -604,20 +607,22 @@ namespace Morgott.UI.PlayerHud
                 var w = _rowW[k];
                 var on = w > 1f && _rowWeight[k] > 0f;
                 var view = _row[k];
-                var plaque = k == 1 && _plaque.gameObject.activeSelf;
+                var plaque = k == 1 && _plaqueOn;
                 view.SetVisible(on && !plaque);
-                if (plaque && on)
+                if (k == 1)
                 {
-                    _plaque.anchoredPosition = new Vector2(_barsInnerX + _rowX[k], y);
-                    _plaque.sizeDelta = new Vector2(w, _stamina.Height);
+                    var showPlaque = plaque && on;
+                    if (showPlaque)
+                    {
+                        _plaque.anchoredPosition = new Vector2(_barsInnerX + _rowX[k], y);
+                        _plaque.sizeDelta = new Vector2(w, _stamina.Height);
+                    }
+                    if (_plaque.gameObject.activeSelf != showPlaque) _plaque.gameObject.SetActive(showPlaque);
                 }
-                if (!on) continue;
-                if (!plaque)
-                {
-                    view.SetOuterWidth(w);
-                    view.Root.anchoredPosition = new Vector2(_barsInnerX + _rowX[k], y);
-                    view.Root.localScale = Vector3.one;
-                }
+                if (!on || plaque) continue;
+                view.SetOuterWidth(w);
+                view.Root.anchoredPosition = new Vector2(_barsInnerX + _rowX[k], y);
+                view.Root.localScale = Vector3.one;
             }
             _halfOuter = total > 0f ? _rowW[0] : 0f;
         }
@@ -635,7 +640,12 @@ namespace Morgott.UI.PlayerHud
         private void Plaque(string target)
         {
             var on = target != null;
-            if (_plaque.gameObject.activeSelf != on) { _plaque.gameObject.SetActive(on); RowPlace(); }
+            if (_plaqueOn != on)
+            {
+                _plaqueOn = on;
+                _rowMoving = true;
+                if (!on && _plaque.gameObject.activeSelf) _plaque.gameObject.SetActive(false);
+            }
             if (!on || target == _plaqueShown) return;
             _plaqueShown = target;
             var key = target == ResourcePools.Health ? "$ui_eitr_to_hp" : target == "shield" || target == ResourcePools.EnergyShield ? "$ui_eitr_to_shield" : null;

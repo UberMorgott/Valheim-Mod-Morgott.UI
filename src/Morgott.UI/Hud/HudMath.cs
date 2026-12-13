@@ -163,10 +163,32 @@ namespace Morgott.UI.PlayerHud
             width = barPx - start;
         }
 
+        // Shader _Avail share in [0, fillEnd]: returns fillEnd when no reserve is shown (UiBar.shader step(_Avail, _AvailEnd - 0.002) = 0),
+        // or at most max(0, fillEnd - 0.0025) when shown so the diagonal hatch always agrees with ValueSpan and the lock glyph.
+        public static float ShaderAvail(float avail, float max, float fillEnd, bool showReserve)
+        {
+            var end = fillEnd > 0f && !float.IsInfinity(fillEnd) ? Math.Min(1f, fillEnd) : 0f;
+            if (!showReserve || !(max > 0f) || float.IsInfinity(max) || float.IsNaN(avail)) return end;
+            var raw = Clamp(avail / max * end, 0f, 1f);
+            return Math.Min(raw, Math.Max(0f, end - 0.0025f));
+        }
+
         // Reserve tooltip of a strip bar (TASKS M1 reserve item, Codex call 2026-10-28: hover on the bar while the inventory
         // is open, same parts in the stats window): shown only when something is reserved (>= half a point in total).
         public static bool ReserveShown(float auras, float summons) =>
             !float.IsNaN(auras) && !float.IsNaN(summons) && Math.Max(0f, auras) + Math.Max(0f, summons) >= 0.5f;
+
+        // Localization key for a bar's reserve tooltip topic (HudStrip.ReserveTooltip).
+        public static string ReserveTopicKey(string pool) =>
+            pool == Morgott.Core.Theme.PoolEnergyShield ? "$ui_stats_es"
+            : pool == Morgott.Core.Theme.PoolHealth ? "$ui_stats_health"
+            : pool == "stamina" ? "$ui_stats_stamina"
+            : "$ui_stats_eitr";
+
+        // Pool whose reserve tooltip the main health/ES bar shows on hover: ES when ES carries the bar (CI) or when
+        // non-CI ES is reserved while health is not (Eitr Bulwark without CI), else health.
+        public static string MainBarTooltipPool(bool esMain, bool esReserved, bool healthReserved) =>
+            esMain || (esReserved && !healthReserved) ? Morgott.Core.Theme.PoolEnergyShield : Morgott.Core.Theme.PoolHealth;
 
         // Tooltip body: "available / max" line, then one line per non-zero reservation (whole points, rounded).
         public static string ReserveText(float available, float max, float auras, float summons, string availableLabel, string aurasLabel, string summonsLabel)

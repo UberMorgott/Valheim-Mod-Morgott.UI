@@ -39,8 +39,8 @@ namespace Morgott.UI.PlayerHud
         private string _shownCapVariant;
         private float _capW, _overFill, _overTrough, _overLag;
         public static string CapVariantOverride;
-        // Plain (HUD strip, mockup hud-3): the bar shows its fill, lag, shield band and the plain value only - no DoT
-        // stripes, reserve hatch / edge / lock, paused rune or "cur/avail" texts (the main value keeps "cur/max +shield").
+        // Plain (HUD strip, mockup hud-3): omits DoT stripes, paused rune and "cur/avail" minor labels (reserved hatch / lock
+        // and the main value "cur/max +shield" still render).
         public bool Plain;
         private static int EdgeMode => EdgeModeOverride >= 0 ? EdgeModeOverride : (int)ThemeTokens.GetFloat("mode.hud.bar.edge", 2f);
         private float _frontCore, _frontClock;
@@ -434,6 +434,7 @@ namespace Morgott.UI.PlayerHud
                 _shownInert = inert;
                 _fill.color = ThemeTokens.GetColor(inert ? "color.hud.inert" : fillToken, Color.white);
             }
+            bool hasReserve;
             {
                 // the main pool draws in its own segment [0, _mainW] (the whole window without shields)
                 HudMath.Segments(max, _gearMax, _extMax, l, out _mainW, out _, out _);
@@ -462,12 +463,13 @@ namespace Morgott.UI.PlayerHud
                 var lagW = ml * _lagValue / max;
                 Place(_lag, 0f, HudMath.ClippedEnd(lagW, l, _overLag), _lagValue > shown + 0.01f);
                 HudMath.Reserved(avail, max, ml, out var rs, out var rw);
-                var reserve = rw >= 0.5f && !_fx;
-                Place(_reserved, rs, rw, reserve);
-                Place(_reservedEdge, rs - 1f, 2f, reserve);
+                hasReserve = rw >= 0.5f;
+                var spriteReserve = hasReserve && !_fx;
+                Place(_reserved, rs, rw, spriteReserve);
+                Place(_reservedEdge, rs - 1f, 2f, spriteReserve);
                 var hasRightLabel = _main && _hpText && _lblTagged;
                 var lockSize = ThemeTokens.GetFloat("size.hud.glyph.lock", 18f);
-                var lockOn = (reserve || (_fx && rw >= 0.5f)) && !hasRightLabel && rw >= ThemeTokens.GetFloat("size.hud.lock.min", 18f) && _lock.sprite;
+                var lockOn = hasReserve && !hasRightLabel && rw >= ThemeTokens.GetFloat("size.hud.lock.min", 18f) && _lock.sprite;
                 if (lockOn)
                 {
                     var lr = _lock.rectTransform;
@@ -477,7 +479,7 @@ namespace Morgott.UI.PlayerHud
                 if (_lock.gameObject.activeSelf != lockOn) _lock.gameObject.SetActive(lockOn);
                 // Value centred in the window on every bar (user call 2026-10-22: HP centred in the fill, the others
                 // right-aligned read inconsistent); with a locked segment, centred in the unlocked part.
-                var nw = HudMath.ValueSpan(l, rs, rw >= 0.5f);
+                var nw = HudMath.ValueSpan(l, rs, hasReserve);
                 var nr = _number.rectTransform;
                 if (Mathf.Abs(nr.sizeDelta.x - nw) > 0.5f) nr.sizeDelta = new Vector2(nw, _h);
             }
@@ -521,7 +523,7 @@ namespace Morgott.UI.PlayerHud
                     PlaceOverlay();
                 }
             }
-            if (_fx) FxRender(cur, shown, max, avail, fillToken, inert);
+            if (_fx) FxRender(cur, shown, max, avail, hasReserve, fillToken, inert);
             if (_gearSeg)
             {
                 // shield segments right of the main pool, over the dark track; a divider on each segment's left end
@@ -744,7 +746,7 @@ namespace Morgott.UI.PlayerHud
             if (!Mathf.Approximately(aspect, _fxAspect)) { _fxAspect = aspect; FxSet(PAspect, aspect); }
         }
 
-        private void FxRender(float cur, float shown, float max, float avail, string fillToken, bool inert)
+        private void FxRender(float cur, float shown, float max, float avail, bool hasReserve, string fillToken, bool inert)
         {
             var color = inert ? "color.hud.inert" : fillToken == _fillColor ? _fxColorToken : fillToken;
             if (color != _fxColor)
@@ -758,7 +760,7 @@ namespace Morgott.UI.PlayerHud
             if (Mathf.Abs(f - _fxFill) > 0.00001f) { _fxFill = f; FxSet(PFill, f); }
             var lag = Mathf.Clamp01(Mathf.Max(_lagValue, shown) / max * k);
             if (Mathf.Abs(lag - _fxLag) > 0.0001f) { _fxLag = lag; FxSet(PLag, lag); }
-            var av = avail < max - 0.5f ? Mathf.Clamp01(avail / max * k) : k;
+            var av = HudMath.ShaderAvail(avail, max, k, hasReserve);
             if (Mathf.Abs(av - _fxAvail) > 0.0001f) { _fxAvail = av; FxSet(PAvail, av); }
             if (Mathf.Abs(k - _fxAvailEnd) > 0.0001f) { _fxAvailEnd = k; FxSet(PAvailEnd, k); }
             // the living look only for the bar's own pool (an energy shield shown in the HP window stays plain)

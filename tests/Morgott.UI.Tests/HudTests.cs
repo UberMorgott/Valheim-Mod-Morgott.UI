@@ -144,6 +144,20 @@ namespace Morgott.UI.Tests
             HudMath.Reserved(5f, 0f, 200f, out _, out w);
             Assert.Equal(0f, w);
         }
+
+        [Fact]
+        public void ShaderAvailMatchesReserveHatchGate()
+        {
+            Assert.Equal(1f, HudMath.ShaderAvail(50f, 100f, 1f, false), 4);
+            Assert.Equal(0.7f, HudMath.ShaderAvail(50f, 100f, 0.7f, false), 4);
+            Assert.Equal(1f, HudMath.ShaderAvail(10f, 0f, 1f, true), 4);
+            Assert.Equal(0.98f, HudMath.ShaderAvail(19.6f, 20f, 1f, true), 4);
+            Assert.True(HudMath.ShaderAvail(19.6f, 20f, 1f, true) <= 1f - 0.0025f);
+            Assert.Equal(0.9975f, HudMath.ShaderAvail(999f, 1000f, 1f, true), 4);
+            Assert.Equal(0.5975f, HudMath.ShaderAvail(999f, 1000f, 0.6f, true), 4);
+            Assert.Equal(0f, HudMath.ShaderAvail(0f, 100f, 1f, true), 4);
+            Assert.Equal(0f, HudMath.ShaderAvail(-5f, 100f, 0.6f, true), 4);
+        }
     }
 
     public class FlowTests
