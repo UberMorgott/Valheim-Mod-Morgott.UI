@@ -202,5 +202,28 @@ namespace Morgott.UI.Tests
             };
             Assert.Equal((1 << System.Array.IndexOf(types, "spirit")) - 1, EnemyHudMath.ImmuneMask(all)); // blunt..poison, no spirit
         }
+
+        [Fact]
+        public void PruneExpiredDropsStaleEngagementsPeriodically()
+        {
+            var last = new System.Collections.Generic.Dictionary<int, float> { [1] = 10f, [2] = 28f };
+            var scratch = new System.Collections.Generic.List<int>();
+            var nextPrune = 0f;
+
+            // First call at t=30 sweeps expired key 1 (age 20 > 8), keeps key 2 (age 2 <= 8), schedules next at 60.
+            Assert.Equal(1, EnemyHudMath.PruneExpired(last, scratch, now: 30f, window: 8f, ref nextPrune, interval: 30f));
+            Assert.False(last.ContainsKey(1));
+            Assert.True(last.ContainsKey(2));
+            Assert.Equal(60f, nextPrune);
+            Assert.Empty(scratch);
+
+            // Before nextPrune (t=50), does not sweep even though key 2 is now older than 8s.
+            Assert.Equal(0, EnemyHudMath.PruneExpired(last, scratch, now: 50f, window: 8f, ref nextPrune, interval: 30f));
+            Assert.True(last.ContainsKey(2));
+
+            // At t=60, expired key 2 is removed.
+            Assert.Equal(1, EnemyHudMath.PruneExpired(last, scratch, now: 60f, window: 8f, ref nextPrune, interval: 30f));
+            Assert.Empty(last);
+        }
     }
 }

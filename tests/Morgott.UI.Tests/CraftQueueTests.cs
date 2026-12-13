@@ -94,5 +94,17 @@ namespace Morgott.UI.Tests
             q.Start(1);
             Assert.False(q.Running);
         }
+
+        [Fact]
+        public void VariantSnapshotDetectsStyleChangeMidQueue()
+        {
+            var q = new CraftRun();
+            q.Start(4, variant: 2);
+            Assert.Equal(2, q.Variant);
+            Assert.True(q.SameVariant(2));
+            Assert.False(q.SameVariant(3));
+            q.Stop();
+            Assert.True(q.SameVariant(3)); // stopped queue no longer constrains variant
+        }
     }
 }

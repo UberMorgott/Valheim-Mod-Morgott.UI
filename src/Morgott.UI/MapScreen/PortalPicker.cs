@@ -495,6 +495,7 @@ namespace Morgott.UI.MapScreen
         internal void OnLargeMapClosed()
         {
             _panActive = false;
+            FlushDeferredPinClick();
             CancelDeferredPinClick();
             CloseCustomPinModal();
             ClosePortalEditor();

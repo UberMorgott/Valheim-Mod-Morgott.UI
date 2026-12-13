@@ -193,6 +193,27 @@ namespace Morgott.UI.Tests
         }
 
         [Fact]
+        public void ClosingMapWithinDeferWindowFlushesPendingPinEditBeforeCancel()
+        {
+            var defer = new DeferredPinToggle();
+            object ownPin = new object(), foreignPin = new object();
+
+            Assert.True(defer.OnPinClick(ownPin, DeferredPinAction.ToggleChecked, 10f, out _));
+            var flushed = defer.PollDueItem(float.PositiveInfinity);
+            defer.Cancel();
+            Assert.Same(ownPin, flushed.Pin);
+            Assert.Equal(DeferredPinAction.ToggleChecked, flushed.Action);
+            Assert.False(defer.HasPending);
+
+            Assert.True(defer.OnPinClick(foreignPin, DeferredPinAction.ClaimForeign, 20f, out _));
+            var flushedForeign = defer.PollDueItem(float.PositiveInfinity);
+            defer.Cancel();
+            Assert.Same(foreignPin, flushedForeign.Pin);
+            Assert.Equal(DeferredPinAction.ClaimForeign, flushedForeign.Action);
+            Assert.False(defer.WasRecentlyForeign(foreignPin, 20.05f));
+        }
+
+        [Fact]
         public void PlanSavePreventsUnchangedDeleteAndConcurrentDeleteResurrection()
         {
             var encoded = CustomPinMath.Encode("Mine", "ore", "E6B84C");

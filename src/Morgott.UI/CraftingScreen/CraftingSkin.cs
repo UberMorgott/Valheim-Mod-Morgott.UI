@@ -2461,7 +2461,7 @@ namespace Morgott.UI.CraftingScreen
             }
             _queue.Stop();
             if (n <= 1 || _gui.m_craftTimer != 0f) return;
-            _queue.Start(n);
+            _queue.Start(n, _gui.m_craftVariant);
             _queueRecipe = _gui.m_craftRecipe;
             Plugin.Log.LogInfo($"[Morgott.UI] craft queue: {_queueRecipe.name} x{n.ToString(CultureInfo.InvariantCulture)}");
         }
@@ -2511,6 +2511,7 @@ namespace Morgott.UI.CraftingScreen
             var station = player ? player.GetCurrentCraftingStation() : null;
             var why = !player ? "no player"
                 : _gui.m_selectedRecipe.Recipe != recipe || _gui.m_selectedRecipe.ItemData != null ? "selection changed"
+                : !_queue.SameVariant(_gui.m_selectedVariant) ? "variant changed"
                 : null;
             if (why == null && Short(player, recipe))
             {

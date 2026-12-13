@@ -29,6 +29,7 @@ namespace Morgott.UI.Api
         private readonly List<WebLightMath.Candidate> _candidates = new List<WebLightMath.Candidate>(64);
         private readonly WebLightMath.Candidate[] _top = new WebLightMath.Candidate[WebLightMath.MaxLights];
         private readonly List<Light> _scratchLights = new List<Light>(8);
+        private readonly List<Material> _scratchMaterials = new List<Material>(4);
         private readonly List<Renderer> _renderers = new List<Renderer>(32);
         private readonly HashSet<Renderer> _rendererSet = new HashSet<Renderer>();
         private MaterialPropertyBlock _mpb;
@@ -128,8 +129,7 @@ namespace Morgott.UI.Api
                     _rendererSet.Remove(r);
                     continue;
                 }
-                var mat = r.sharedMaterial;
-                if (!mat || !ReferenceEquals(mat.shader, _webShader))
+                if (!UsesWebShader(r))
                 {
                     if (r.HasPropertyBlock())
                     {
@@ -141,6 +141,25 @@ namespace Morgott.UI.Api
                     _rendererSet.Remove(r);
                 }
             }
+        }
+
+        private bool UsesWebShader(Renderer r)
+        {
+            if (ReferenceEquals(_webShader, null)) return false;
+            _scratchMaterials.Clear();
+            r.GetSharedMaterials(_scratchMaterials);
+            bool found = false;
+            for (int i = 0; i < _scratchMaterials.Count; i++)
+            {
+                var mat = _scratchMaterials[i];
+                if (mat && ReferenceEquals(mat.shader, _webShader))
+                {
+                    found = true;
+                    break;
+                }
+            }
+            _scratchMaterials.Clear();
+            return found;
         }
 
         private bool HasActiveRenderer()

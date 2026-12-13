@@ -579,6 +579,9 @@ namespace Morgott.UI.InventoryScreen
             {
                 _player.SetupVisEquipment(_vis, false);
                 _vis.UpdateVisuals();
+                // UpdateVisuals colors hair/beard BEFORE UpdateEquipmentVisuals instantiates newly visible ones;
+                // _vis is disabled so no next-frame CustomUpdate would color them after removing a helmet.
+                if (_vis.m_isPlayer && !_vis.m_isArmorStand) _vis.UpdateColors();
                 Strip(_clone, build: false);
                 SetLayer(_clone.transform, _layer);
             }

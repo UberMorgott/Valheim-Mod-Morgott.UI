@@ -321,7 +321,7 @@ namespace Morgott.UI.ItemBrowser
                 return;
             }
             Enforce();
-            if (Browser.Devcommands != _resultsDev || Browser.KnownFilter != _resultsKnownOnly) _dirty = true; // devcommands / ShowUnknown (checkbox, ConfigurationManager) toggled: the list changes
+            if (_pageId == null && (Browser.Devcommands != _resultsDev || Browser.KnownFilter != _resultsKnownOnly)) _dirty = true; // devcommands / ShowUnknown (checkbox, ConfigurationManager) toggled: the list changes
             var typing = Typing;
             Block(typing);
             // Fingerprint (hash over every recipe) once a second, not per frame.

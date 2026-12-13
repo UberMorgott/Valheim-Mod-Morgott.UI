@@ -167,6 +167,7 @@ namespace Morgott.UI.ItemBrowser
 
         private void FiltersOff()
         {
+            CloseChip();
             foreach (var b in _plaques) { Off(b); if (b && _halos.TryGetValue(b, out var h)) Off(h); }
             foreach (var c in _chips) { Off(c.B); if (_halos.TryGetValue(c.B, out var h)) Off(h); }
             Off(_reset);

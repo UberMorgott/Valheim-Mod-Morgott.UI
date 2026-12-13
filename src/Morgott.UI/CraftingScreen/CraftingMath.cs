@@ -108,18 +108,22 @@ namespace Morgott.UI.CraftingScreen
 
         public int Total { get; private set; }
         public int Done { get; private set; }
+        public int Variant { get; private set; }
         public bool Running { get; private set; }
         // A unit waits for resources; the caller re-checks each tick.
         public bool Waiting { get; private set; }
 
-        public void Start(int total)
+        public void Start(int total, int variant = 0)
         {
             Total = total;
             Done = 0;
+            Variant = variant;
             Running = total > 1;
             Waiting = false;
             _waitUntil = float.NaN;
         }
+
+        public bool SameVariant(int variant) => !Running || Variant == variant;
 
         // One craft of the queue ended; true = start the next one (or retry this one: refused = the craft made nothing
         // for want of resources, nothing was consumed, InventoryGui.DoCrafting :1805).

@@ -47,5 +47,10 @@ namespace Morgott.UI.InventoryScreen
         // player still close it as vanilla does.
         public static bool HoldsCutscene(bool ghost, bool shown, bool player, bool blocked, bool cutscene) =>
             ghost && shown && player && !blocked && cutscene;
+
+        // Post-ghost mouse lock holds only through the 1-frame IsVisible lag while the animator is still hidden;
+        // a real reopen sets animVisible=true immediately and must release the cursor at once.
+        public static bool KeepGhostCursor(bool ghostCursor, bool isVisible, bool animVisible) =>
+            ghostCursor && isVisible && !animVisible;
     }
 }

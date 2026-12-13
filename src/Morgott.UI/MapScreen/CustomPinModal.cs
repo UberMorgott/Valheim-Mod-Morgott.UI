@@ -188,6 +188,13 @@ namespace Morgott.UI.MapScreen
             return false;
         }
 
+        internal void FlushDeferredPinClick()
+        {
+            if (!_deferredPinToggle.HasPending) return;
+            var due = _deferredPinToggle.PollDueItem(float.PositiveInfinity);
+            if (due.Pin != null) ApplyDeferredPinItem(_map, due);
+        }
+
         internal void CancelDeferredPinClick() => _deferredPinToggle.Cancel();
 
         private void PollDeferredPinClick()
@@ -565,6 +572,8 @@ namespace Morgott.UI.MapScreen
             }
             else
             {
+                if (PortalPickerService.Active && __instance.m_mode == Minimap.MapMode.Large)
+                    ZInput.ResetButtonStatus("JoyTabLeft");
                 __state = default;
             }
         }

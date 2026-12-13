@@ -563,6 +563,13 @@ namespace Morgott.UI.InventoryScreen
             ParkScratch.Clear();
         }
 
+        // InventoryGui.Show prefix: clear any post-ghost mouse capture on a real open, then restore parked panels.
+        public void OnShow()
+        {
+            if (!_ghost) _ghostCursor = false;
+            Unpark();
+        }
+
         // InventoryGui.Show prefix (and any frame the animator wants the screen): the parked panels come back before
         // vanilla touches them.
         public void Unpark()
@@ -795,7 +802,7 @@ namespace Morgott.UI.InventoryScreen
         {
             if (_ghostDone)
             {
-                if (_ghostCursor && !InventoryGui.IsVisible()) _ghostCursor = false;
+                if (_ghostCursor && !GhostOpenMath.KeepGhostCursor(_ghostCursor, InventoryGui.IsVisible(), _gui.m_animator.GetBool(AnimVisible))) _ghostCursor = false;
                 return;
             }
             var player = Player.m_localPlayer;

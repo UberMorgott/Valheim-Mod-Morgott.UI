@@ -710,6 +710,7 @@ namespace Morgott.UI.PlayerHud
             _fx = _art.Image("BarFx", _window, null, "color.frame", Image.Type.Simple);
             _fx.color = Color.white;
             _fx.transform.SetAsFirstSibling();
+            if (_fxMat) UnityEngine.Object.Destroy(_fxMat);
             _fxMat = FxMaterial(shader, "RuneSkin bar " + Root.name, 0f);
             _fxMat.SetColor("_LagColor", ThemeTokens.GetColor("color.hud.bar.fx.lag", new Color(0.95f, 0.88f, 0.82f)));
             // the segmented HP bar's empty parts (HP and shields) are one dark track (shield-segments mockup)
@@ -720,6 +721,16 @@ namespace Morgott.UI.PlayerHud
             Full(_fx.rectTransform, Mathf.Max(0f, _length));
             _fx.raycastTarget = false;
             FxLayout();
+        }
+
+        public void Destroy()
+        {
+            if (_fx) _fx.material = null;
+            if (_fxMat)
+            {
+                UnityEngine.Object.Destroy(_fxMat);
+                _fxMat = null;
+            }
         }
 
         private static Material FxMaterial(Shader shader, string name, float mode)

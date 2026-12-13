@@ -85,7 +85,7 @@ namespace Morgott.UI.InventoryScreen
         [HarmonyPriority(Priority.First)]
         private static void Show_Prefix()
         {
-            InventorySkin.Instance?.Unpark();
+            InventorySkin.Instance?.OnShow();
             CharacterPreview.ArmShownCheck();
         }
 

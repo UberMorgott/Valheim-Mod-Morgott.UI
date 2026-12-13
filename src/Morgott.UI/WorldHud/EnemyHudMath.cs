@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Morgott.UI.WorldHud
 {
@@ -269,5 +270,19 @@ namespace Morgott.UI.WorldHud
         }
 
         private static bool Immune(HitData.DamageModifier m) => m == HitData.DamageModifier.Immune || m == HitData.DamageModifier.Ignore;
+
+        // Periodically drops expired engagement timestamps so dead / unloaded enemies do not accumulate until world reload.
+        public static int PruneExpired<TKey>(Dictionary<TKey, float> last, List<TKey> scratch, float now, float window, ref float nextPrune, float interval = 30f)
+        {
+            if (last.Count == 0 || now < nextPrune) return 0;
+            nextPrune = now + Math.Max(1f, interval);
+            scratch.Clear();
+            foreach (var kv in last)
+                if (now - kv.Value > window) scratch.Add(kv.Key);
+            for (var i = 0; i < scratch.Count; i++) last.Remove(scratch[i]);
+            var removed = scratch.Count;
+            scratch.Clear();
+            return removed;
+        }
     }
 }

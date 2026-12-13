@@ -105,7 +105,8 @@ namespace Morgott.UI.StationQueue
         private int _hexRev = -1;
         private string _subHex, _missingHex, _hpHex, _stamHex, _eitrHex;
         private int _inScroll, _cardScroll;
-        private int _dragCard = -1, _hoverCard = -1;
+        private int _dragCard = -1;
+        private Card _hoverCard;
         private string _dragItem;
         private Image _ghost;
 
@@ -221,8 +222,8 @@ namespace Morgott.UI.StationQueue
 
             public void OnHover(bool on)
             {
-                if (on) Owner._hoverCard = Index;
-                else if (Owner._hoverCard == Index) Owner._hoverCard = -1;
+                if (on) Owner._hoverCard = this;
+                else if (ReferenceEquals(Owner._hoverCard, this)) Owner._hoverCard = null;
             }
 
             public void OnUp() => Owner.Reorder(Index, -1);
@@ -379,6 +380,7 @@ namespace Morgott.UI.StationQueue
             public Action<bool> Set;
             public void OnPointerEnter(PointerEventData e) => Set?.Invoke(true);
             public void OnPointerExit(PointerEventData e) => Set?.Invoke(false);
+            private void OnDisable() => Set?.Invoke(false);
         }
 
         // Mouse wheel over a list.
@@ -608,9 +610,9 @@ namespace Morgott.UI.StationQueue
                 }
                 return;
             }
-            if (!_editing && !typing && _hoverCard >= 0 && ZInput.GetKeyDown(KeyCode.Delete, false))
+            if (!_editing && !typing && _hoverCard != null && _hoverCard.Index >= 0 && _hoverCard.Rt && _hoverCard.Rt.gameObject.activeInHierarchy && ZInput.GetKeyDown(KeyCode.Delete, false))
             {
-                RemoveCard(_hoverCard);
+                RemoveCard(_hoverCard.Index);
                 return;
             }
             if (Time.unscaledTime >= _nextRead && _dragCard < 0 && _dragItem == null) Reload();
@@ -635,7 +637,7 @@ namespace Morgott.UI.StationQueue
             var list = Entries();
             if (index < 0 || index >= list.Count) return;
             list.RemoveAt(index);
-            _hoverCard = -1;
+            _hoverCard = null;
             Commit(list, _state.Paused);
         }
 
@@ -665,7 +667,8 @@ namespace Morgott.UI.StationQueue
             }
             _editing = false;
             _singleDraft = null;
-            _dragCard = _hoverCard = -1; // a Hud destroyed mid-drag never ran Hide
+            _dragCard = -1; // a Hud destroyed mid-drag never ran Hide
+            _hoverCard = null;
             _dragItem = null;
             ClosePicker();
             ResetFocusTracking();
@@ -696,7 +699,7 @@ namespace Morgott.UI.StationQueue
             _singleDraft = null;
             _dragCard = -1;
             _dragItem = null;
-            _hoverCard = -1;
+            _hoverCard = null;
             ClosePicker();
             if (_ghost) _ghost.gameObject.SetActive(false);
             if (_root) _root.gameObject.SetActive(false);
@@ -971,7 +974,12 @@ namespace Morgott.UI.StationQueue
             {
                 var card = _cards[c];
                 var k = c + _cardScroll;
-                if (k >= entries.Count && card.Tip && UITooltip.m_current == card.Tip) UITooltip.HideTooltip();
+                if (k >= entries.Count)
+                {
+                    if (card.Tip && UITooltip.m_current == card.Tip) UITooltip.HideTooltip();
+                    if (ReferenceEquals(_hoverCard, card)) _hoverCard = null;
+                    card.Index = -1;
+                }
                 SetActive(card.Rt, k < entries.Count);
                 if (k >= entries.Count) continue;
                 shown++;

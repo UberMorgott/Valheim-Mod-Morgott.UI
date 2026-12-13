@@ -790,22 +790,27 @@ namespace Morgott.UI.WorldHud
     }
 
     // Local-player engagements (spec 1 "Engaged"): ZDOID -> unscaled time of the last hit either way. Entries older than
-    // the window are dropped when read; cleared on every EnemyHud.Awake (world load).
+    // the window are dropped when read and pruned periodically (dead / unloaded enemies are never read again); cleared on every EnemyHud.Awake (world load).
     internal static class EnemyEngagement
     {
         private static readonly Dictionary<ZDOID, float> Last = new Dictionary<ZDOID, float>();
+        private static readonly List<ZDOID> Expired = new List<ZDOID>();
+        private static float _nextPrune;
 
         internal static void Mark(Character c)
         {
             if (!c || c.IsPlayer()) return;
             var id = c.GetZDOID();
             if (id.IsNone()) return;
-            Last[id] = Time.unscaledTime;
+            var now = Time.unscaledTime;
+            Last[id] = now;
+            EnemyHudMath.PruneExpired(Last, Expired, now, EnemyHudConfig.Engaged?.Value ?? 8f, ref _nextPrune);
         }
 
         internal static float Since(Character c, float now, float window)
         {
             if (Last.Count == 0) return -1f;
+            EnemyHudMath.PruneExpired(Last, Expired, now, window, ref _nextPrune);
             var id = c.GetZDOID();
             if (!Last.TryGetValue(id, out var t)) return -1f;
             var age = now - t;
@@ -814,7 +819,12 @@ namespace Morgott.UI.WorldHud
             return -1f;
         }
 
-        internal static void Clear() => Last.Clear();
+        internal static void Clear()
+        {
+            Last.Clear();
+            Expired.Clear();
+            _nextPrune = 0f;
+        }
 
         internal static int Count => Last.Count;
     }

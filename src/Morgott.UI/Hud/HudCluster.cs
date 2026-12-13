@@ -90,11 +90,20 @@ namespace Morgott.UI.PlayerHud
         // Theme reload (runeskin_reload): every HUD graphic is ours, so the views are rebuilt from the new tokens.
         private void RebuildViews()
         {
+            DestroyBars();
             foreach (var c in Children.Of(_root)) Destroy(c.gameObject);
             _gauges?.Destroy();
             _art = new HudArt();
             BuildViews();
             foreach (var r in _suppressedRoots) _art.Suppressed(r, "vanilla HUD part (RuneSkin draws its own; vanilla code keeps running)");
+        }
+
+        private void DestroyBars()
+        {
+            _health?.Destroy();
+            _stamina?.Destroy();
+            _eitr?.Destroy();
+            _adrenaline?.Destroy();
         }
 
         private void BuildViews()
@@ -201,6 +210,7 @@ namespace Morgott.UI.PlayerHud
 
         private void OnDestroy()
         {
+            DestroyBars();
             BeltRebind.CancelImmediate();
             if (Instance == this) Instance = null;
             Canvas.willRenderCanvases -= ChatBeforeRender;
